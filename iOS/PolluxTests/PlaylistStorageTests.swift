@@ -128,4 +128,28 @@ struct PlaylistStorageTests {
         try await db.execute(.savePlaylist(StoredPlaylist(id: "p", name: "Mix", sources: [again], rules: [])))
         #expect(try await loaded(db).first?.sources.map(\.id) == ["e2"])
     }
+
+    @Test func `two playlists may use the same entry id`() async throws {
+        // A route names the playlist and the entry, so a duplicated playlist can keep ids.
+        let db = try makeManager()
+        let entry = PlaylistSourceEntry(id: "e1", source: .allShows)
+        try await db.execute(.savePlaylist(StoredPlaylist(id: "p", name: "Mix", sources: [entry], rules: [])))
+        try await db.execute(.savePlaylist(StoredPlaylist(id: "copy", name: "Mix copy", sources: [entry], rules: [])))
+        #expect(try await loaded(db).map { $0.sources.map(\.id) } == [["e1"], ["e1"]])
+    }
+
+    @Test func `saving a playlist deletes a source of a kind this build does not know`() async throws {
+        // Pins today's behaviour so that ADR-0055's decision shows up here when it lands.
+        let db = try makeManager()
+        try await db.execute(.savePlaylist(playlist("p", sources: [.allShows])))
+        try await db.db.write { db in
+            try db.execute(sql: "INSERT INTO playlist_sources VALUES ('p-future', 'p', 5, 'tag', 'x')")
+        }
+        // Saved again from what was loaded, which does not include the unknown source.
+        try await db.execute(.savePlaylist(playlist("p", name: "Renamed", sources: [.allShows])))
+        let count = try await db.db.read { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM playlist_sources") ?? 0
+        }
+        #expect(count == 1)
+    }
 }

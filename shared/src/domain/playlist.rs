@@ -24,6 +24,10 @@ pub struct Playlist {
 /// position, so that reordering keeps the identity of the occurrence that is playing and
 /// removing a source and adding it again makes a new one. It is minted once, when the
 /// entry is added, and saved with the playlist from then on.
+///
+/// An id is unique within its playlist, not across playlists, because a route names both.
+/// So duplicating a playlist may copy its entries as they are, or mint new ids; either is
+/// valid. Only the editor mints ids (never the resolver or loading).
 #[derive(Facet, Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct PlaylistSourceEntry {
     pub id: String,
@@ -133,8 +137,27 @@ pub struct StoredPlaylist {
     pub rules: Vec<String>,
 }
 
+/// Why a playlist could not be turned into its stored form.
+#[derive(Debug)]
+pub enum PlaylistError {
+    /// A rule could not be written as JSON.
+    Rule(serde_json::Error),
+    /// Two entries in the playlist's Sources section share an id. A route names the
+    /// playlist and the entry, so an id only has to be unique within its playlist, but
+    /// it has to be that.
+    DuplicateSourceEntryId(String),
+}
+
 impl Playlist {
-    pub fn to_stored(&self) -> Result<StoredPlaylist, serde_json::Error> {
+    /// The shell's form of this playlist. Fails if two source entries share an id, so a
+    /// bad playlist is caught here and not as a constraint error from storage.
+    pub fn to_stored(&self) -> Result<StoredPlaylist, PlaylistError> {
+        let mut seen = std::collections::HashSet::new();
+        for entry in &self.sources {
+            if !seen.insert(entry.id.as_str()) {
+                return Err(PlaylistError::DuplicateSourceEntryId(entry.id.clone()));
+            }
+        }
         Ok(StoredPlaylist {
             id: self.id.clone(),
             name: self.name.clone(),
@@ -143,7 +166,8 @@ impl Playlist {
                 .rules
                 .iter()
                 .map(serde_json::to_string)
-                .collect::<Result<_, _>>()?,
+                .collect::<Result<_, _>>()
+                .map_err(PlaylistError::Rule)?,
         })
     }
 
@@ -242,5 +266,24 @@ mod tests {
             loaded_ids,
             [ids[2].as_str(), ids[1].as_str(), ids[0].as_str()]
         );
+    }
+
+    #[test]
+    fn two_entries_with_the_same_id_in_one_playlist_cannot_be_stored() {
+        let mut playlist = sample();
+        playlist.sources[1].id = playlist.sources[0].id.clone();
+        assert!(matches!(
+            playlist.to_stored(),
+            Err(PlaylistError::DuplicateSourceEntryId(_))
+        ));
+    }
+
+    #[test]
+    fn a_copy_of_a_playlist_may_keep_its_entry_ids() {
+        let original = sample();
+        let mut copy = original.clone();
+        copy.id = "copy".to_string();
+        assert!(original.to_stored().is_ok());
+        assert!(copy.to_stored().is_ok());
     }
 }

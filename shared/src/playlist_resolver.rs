@@ -115,6 +115,10 @@ impl<'a> Walk<'a> {
 
         let mut items: Vec<Item<'a>> = Vec::new();
         for (section, entry) in playlist.sources.iter().enumerate() {
+            // Visiting an entry costs one even when it adds nothing (an empty show, a
+            // deleted playlist, a playlist cut by the path), so a wide list of empty or
+            // skipped sources cannot get around the bound (ADR-0053).
+            self.charge(1)?;
             match &entry.source {
                 PlaylistSource::Subscription { id } => {
                     let mut episodes = self.show_episodes(id);
@@ -142,7 +146,10 @@ impl<'a> Walk<'a> {
                 }
                 PlaylistSource::AllShows => {
                     let mut merged: Vec<Item<'a>> = Vec::new();
-                    for (show, id) in self.library.subscriptions.iter().enumerate() {
+                    let library = self.library;
+                    for (show, id) in library.subscriptions.iter().enumerate() {
+                        // One per show, as for any other source entry, empty or not.
+                        self.charge(1)?;
                         let source = SourceKey { section, show };
                         merged.extend(
                             self.show_episodes(id)
@@ -674,10 +681,10 @@ mod tests {
     #[test]
     fn passing_the_work_bound_fails_with_no_partial_result() {
         let lib = library(vec![playlist("p", vec![show("a")], vec![])], &two_shows());
-        // One playlist plus three episodes is four units of work.
-        assert!(resolve_with_bound(&lib, "p", 4).is_ok());
+        // One playlist, one source entry and three episodes is five units of work.
+        assert!(resolve_with_bound(&lib, "p", 5).is_ok());
         assert_eq!(
-            resolve_with_bound(&lib, "p", 3).err(),
+            resolve_with_bound(&lib, "p", 4).err(),
             Some(ResolveError::WorkBoundExceeded)
         );
     }
@@ -919,7 +926,7 @@ mod tests {
 
     #[test]
     fn a_stack_of_rules_counts_against_the_work_bound() {
-        // One playlist, one episode: two units before any rule runs.
+        // One playlist, one source entry and one episode: three units before any rule runs.
         let titles = |n: usize| {
             let rule = PlaylistRule::Title {
                 text: "x".to_string(),
@@ -930,9 +937,9 @@ mod tests {
             library(vec![playlist("p", vec![show("a")], vec![rule; n])], &shows)
         };
         let lib = titles(1_000);
-        assert!(resolve_with_bound(&lib, "p", 1_002).is_ok());
+        assert!(resolve_with_bound(&lib, "p", 1_003).is_ok());
         assert_eq!(
-            resolve_with_bound(&lib, "p", 1_001).err(),
+            resolve_with_bound(&lib, "p", 1_002).err(),
             Some(ResolveError::WorkBoundExceeded)
         );
     }
@@ -1010,6 +1017,38 @@ mod tests {
         assert_eq!(
             resolve(&chain(100_000), "p0").err(),
             Some(ResolveError::NestingTooDeep)
+        );
+    }
+
+    #[test]
+    fn visiting_empty_and_skipped_sources_counts_against_the_work_bound() {
+        // 100 entries that each add nothing: a deleted playlist, an empty show, and
+        // the playlist itself (cut by the path). One for the playlist, one per entry.
+        let sources: Vec<PlaylistSourceEntry> = (0..100)
+            .map(|i| match i % 3 {
+                0 => included("gone"),
+                1 => show("empty"),
+                _ => included("p"),
+            })
+            .collect();
+        let lib = library(vec![playlist("p", sources, vec![])], &[("empty", vec![])]);
+        assert!(resolve_with_bound(&lib, "p", 101).is_ok());
+        assert_eq!(
+            resolve_with_bound(&lib, "p", 100).err(),
+            Some(ResolveError::WorkBoundExceeded)
+        );
+    }
+
+    #[test]
+    fn all_shows_counts_every_show_even_when_empty() {
+        let names: Vec<String> = (0..50).map(|i| format!("s{i}")).collect();
+        let shows: Vec<(&str, Vec<Episode>)> = names.iter().map(|n| (n.as_str(), vec![])).collect();
+        let lib = library(vec![playlist("p", vec![all_shows()], vec![])], &shows);
+        // The playlist, the entry, and 50 shows.
+        assert!(resolve_with_bound(&lib, "p", 52).is_ok());
+        assert_eq!(
+            resolve_with_bound(&lib, "p", 51).err(),
+            Some(ResolveError::WorkBoundExceeded)
         );
     }
 }
