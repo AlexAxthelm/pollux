@@ -17,6 +17,13 @@ use crate::domain::{
 /// library (ADR-0053, "Open for the build").
 pub const WORK_BOUND: usize = 5_000_000;
 
+/// The most playlists that may be nested on one path, the root included. Resolution
+/// recurses once per level, so without this a long chain (one that import or sync could
+/// bring in) overflows the stack, which a shell's smaller threads reach sooner, and crashes
+/// instead of failing as "could not be loaded" (ADR-0053). Far above what anyone builds by
+/// hand.
+pub const MAX_NESTING: usize = 64;
+
 /// A snapshot of what resolution reads.
 #[derive(Debug, Default)]
 pub struct Library {
@@ -34,6 +41,8 @@ pub enum ResolveError {
     PlaylistNotFound,
     /// The work bound was passed. There is no partial result (ADR-0053).
     WorkBoundExceeded,
+    /// Playlists were nested more than [`MAX_NESTING`] deep. Fails like the work bound.
+    NestingTooDeep,
 }
 
 /// Resolves `playlist_id` against `library` with the standard work bound.
@@ -98,6 +107,9 @@ impl<'a> Walk<'a> {
     }
 
     fn playlist(&mut self, playlist: &'a Playlist) -> Result<Vec<Item<'a>>, ResolveError> {
+        if self.path.len() >= MAX_NESTING {
+            return Err(ResolveError::NestingTooDeep);
+        }
         self.charge(1)?;
         self.path.push(playlist.id.as_str());
 
@@ -147,6 +159,10 @@ impl<'a> Walk<'a> {
         }
 
         for rule in &playlist.rules {
+            // Each rule is a pass over the list, so it costs about the list's length (at
+            // least 1, so a stack of rules on an empty list still counts). A sort really
+            // costs n log n; this is a guard against a runaway, not a profile (ADR-0053).
+            self.charge(items.len().max(1))?;
             apply_rule(rule, &mut items);
         }
 
@@ -216,18 +232,17 @@ fn apply_rule(rule: &PlaylistRule, items: &mut Vec<Item<'_>>) {
                 AgeEnd::Newest => SortDirection::Desc,
                 AgeEnd::Oldest => SortDirection::Asc,
             };
-            // Rank each source's episodes by age (ties by id, as in a show's own order),
-            // then keep or drop by rank without moving anything.
+            // Rank each source's episodes by age, then keep or drop by rank without moving
+            // anything. The sort is stable and has no id tie-break: episodes with equal
+            // dates keep the order the rules above left, and a base tie-break never
+            // overrides an earlier sort (playlists-rules).
             let mut by_source: HashMap<SourceKey, Vec<usize>> = HashMap::new();
             for (index, item) in items.iter().enumerate() {
                 by_source.entry(item.source).or_default().push(index);
             }
             let mut in_top = vec![false; items.len()];
             for indexes in by_source.values_mut() {
-                indexes.sort_by(|&a, &b| {
-                    by_age(items[a].episode, items[b].episode, direction)
-                        .then_with(|| items[a].episode.id.cmp(&items[b].episode.id))
-                });
+                indexes.sort_by(|&a, &b| by_age(items[a].episode, items[b].episode, direction));
                 for &index in indexes.iter().take(count) {
                     in_top[index] = true;
                 }
@@ -894,5 +909,101 @@ mod tests {
         ];
         let lib = library(vec![playlist("p", vec![show("a")], rules)], &[("a", eps)]);
         assert_eq!(ids(resolve(&lib, "p")), ["A", "B"]);
+    }
+
+    #[test]
+    fn a_stack_of_rules_counts_against_the_work_bound() {
+        // One playlist, one episode: two units before any rule runs.
+        let titles = |n: usize| {
+            let rule = PlaylistRule::Title {
+                text: "x".to_string(),
+                case_sensitive: false,
+                polarity: Polarity::Exclude,
+            };
+            let shows = vec![("a", vec![episode("e", "a", Some(1))])];
+            library(vec![playlist("p", vec![show("a")], vec![rule; n])], &shows)
+        };
+        let lib = titles(1_000);
+        assert!(resolve_with_bound(&lib, "p", 1_002).is_ok());
+        assert_eq!(
+            resolve_with_bound(&lib, "p", 1_001).err(),
+            Some(ResolveError::WorkBoundExceeded)
+        );
+    }
+
+    #[test]
+    fn rules_on_an_empty_list_still_count() {
+        let lib = library(
+            vec![playlist("p", vec![], vec![PlaylistRule::Deduplicate; 10])],
+            &[],
+        );
+        assert_eq!(
+            resolve_with_bound(&lib, "p", 10).err(),
+            Some(ResolveError::WorkBoundExceeded)
+        );
+        assert!(resolve_with_bound(&lib, "p", 11).is_ok());
+    }
+
+    #[test]
+    fn n_per_source_keeps_incoming_order_for_equal_dates() {
+        // inner is ordered z then a by source, both released at the same time. The outer
+        // playlist sees one source, so "newest 1" keeps the first it was given: z.
+        let shows = vec![
+            ("z", vec![episode("ez", "z", Some(10))]),
+            ("a", vec![episode("ea", "a", Some(10))]),
+        ];
+        let lib = library(
+            vec![
+                playlist(
+                    "inner",
+                    vec![show("z"), show("a")],
+                    vec![PlaylistRule::SortBySource],
+                ),
+                playlist(
+                    "outer",
+                    vec![included("inner")],
+                    vec![PlaylistRule::NPerSource {
+                        count: 1,
+                        direction: AgeEnd::Newest,
+                        polarity: Polarity::Include,
+                    }],
+                ),
+            ],
+            &shows,
+        );
+        assert_eq!(ids(resolve(&lib, "outer")), ["ez"]);
+    }
+
+    fn chain(length: usize) -> Library {
+        let playlists = (0..length)
+            .map(|i| {
+                let sources = if i + 1 < length {
+                    vec![included(&format!("p{}", i + 1))]
+                } else {
+                    vec![show("a")]
+                };
+                playlist(&format!("p{i}"), sources, vec![])
+            })
+            .collect();
+        library(playlists, &two_shows())
+    }
+
+    #[test]
+    fn nesting_up_to_the_limit_resolves() {
+        let lib = chain(MAX_NESTING);
+        assert_eq!(ids(resolve(&lib, "p0")), ["a3", "a2", "a1"]);
+    }
+
+    #[test]
+    fn nesting_past_the_limit_fails_instead_of_overflowing_the_stack() {
+        assert_eq!(
+            resolve(&chain(MAX_NESTING + 1), "p0").err(),
+            Some(ResolveError::NestingTooDeep)
+        );
+        // Far deeper than the stack could take if it were followed.
+        assert_eq!(
+            resolve(&chain(100_000), "p0").err(),
+            Some(ResolveError::NestingTooDeep)
+        );
     }
 }
