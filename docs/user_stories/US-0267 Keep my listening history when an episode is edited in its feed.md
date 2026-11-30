@@ -6,7 +6,7 @@ feature:
   - "[[episode]]"
 related:
   - "[[ADR-0038 A missing guid is replaced by an id derived from the enclosure URL and title]]"
-  - "[[ADR-0055 Logged and synced data is keyed by identities that agree across devices]]"
+  - "[[ADR-0056 Logged and synced data is keyed by identities that agree across devices]]"
 ---
 As a listener
 I want my listening history and played status to stay with an episode when its feed edits the title or guid

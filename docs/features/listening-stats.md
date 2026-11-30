@@ -24,11 +24,11 @@ laptop)
 
 ## Decisions
 
-- [[ADR-0054 Listening is recorded as an append-only log of playback segments]] (draft)
-- [[ADR-0055 Logged and synced data is keyed by identities that agree across devices]] (draft)
+- [[ADR-0055 Listening is recorded as an append-only log of playback segments]] (draft)
+- [[ADR-0056 Logged and synced data is keyed by identities that agree across devices]] (draft)
 
 #needs-decision The paragraph above that suggests finding the playhead from this log
-conflicts with ADR-0054, which keeps position and played status as state and never reads the
+conflicts with ADR-0055, which keeps position and played status as state and never reads the
 log to resume. Both are kept as written.
 
 ## Not built yet

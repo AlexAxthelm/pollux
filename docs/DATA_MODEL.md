@@ -179,8 +179,8 @@ so queued-versus-direct is derived from it and not stored separately
 ([[ADR-0054 Queued playback adds a queue step at the head of its route]]).
 An append-only log for [[listening-stats]]; position and played status stay on the
 episode. The segment in progress is kept in `play_context` and moved into the log
-when it closes. Shape and rules: [[ADR-0054 Listening is recorded as an append-only log of playback segments]]
-(draft); the keys it uses: [[ADR-0055 Logged and synced data is keyed by identities that agree across devices]]
+when it closes. Shape and rules: [[ADR-0055 Listening is recorded as an append-only log of playback segments]]
+(draft); the keys it uses: [[ADR-0056 Logged and synced data is keyed by identities that agree across devices]]
 (draft). *Not built yet.*
 
 ### Bookmark
@@ -192,7 +192,7 @@ A user-set timestamp on an episode, with an optional text note. Referenced in
 
 Represents a physical device the app runs on. Required for per-device storage
 rules and sync, and a device id is needed on every playback segment
-([[ADR-0055 Logged and synced data is keyed by identities that agree across devices]]).
+([[ADR-0056 Logged and synced data is keyed by identities that agree across devices]]).
 Detail deferred until sync is scoped.
 
 See also: [[storage-sync]], [[sync-downloads]], [[sync]].

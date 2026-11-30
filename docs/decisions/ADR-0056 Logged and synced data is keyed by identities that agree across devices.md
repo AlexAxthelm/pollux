@@ -5,7 +5,7 @@ feature:
   - "[[sync]]"
   - "[[listening-stats]]"
 related:
-  - "[[ADR-0054 Listening is recorded as an append-only log of playback segments]]"
+  - "[[ADR-0055 Listening is recorded as an append-only log of playback segments]]"
   - "[[ADR-0038 A missing guid is replaced by an id derived from the enclosure URL and title]]"
   - "[[ADR-0039 Duplicate guids collapse to the first occurrence before storage]]"
   - "[[ADR-0040 The database schema is a single baseline until the first release]]"
@@ -25,7 +25,7 @@ What the schema already has: `subscriptions.feed_url` is unique, and an episode 
 **Keys.**
 
 - A show is identified, outside the device, by its feed URL. An episode is identified by the feed URL and its `feed_guid`. The local UUID stays as the local row id for foreign keys and is never written to the log or synced.
-- The playback-segment log ([[ADR-0054 Listening is recorded as an append-only log of playback segments]]) refers to shows and episodes by these keys. Resubscribing then rejoins the history.
+- The playback-segment log ([[ADR-0055 Listening is recorded as an append-only log of playback segments]]) refers to shows and episodes by these keys. Resubscribing then rejoins the history.
 - A feed that moves to a new URL becomes a different show under this rule. The Podcasting 2.0 `podcast:guid` tag is a more stable key where a feed has one. Which to use, or both, is open. #needs-decision
 - Playlists need no special rule: a user playlist is created on one device and synced as an object, so a UUID minted once is enough. System playlists keep their fixed ids.
 

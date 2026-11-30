@@ -5,13 +5,14 @@ feature:
   - "[[listening-stats]]"
   - "[[sync-playback]]"
 related:
-  - "[[ADR-0055 Logged and synced data is keyed by identities that agree across devices]]"
+  - "[[ADR-0056 Logged and synced data is keyed by identities that agree across devices]]"
   - "[[ADR-0040 The database schema is a single baseline until the first release]]"
   - "[[ADR-0002 Played is decided when the listener leaves an episode]]"
   - "[[ADR-0052 Pausing near the end does not mark an episode played]]"
   - "[[ADR-0005 Position persistence cadence and resume rewind]]"
   - "[[ADR-0011 Playback errors pause playback and retry on play]]"
   - "[[ADR-0044 An episode's settings come from the context it is played from]]"
+  - "[[ADR-0054 Queued playback adds a queue step at the head of its route]]"
   - "[[ADR-0046 Queued episodes play before the active playlist resumes]]"
   - "[[ADR-0037 Audio files are re-downloaded on each device, not synced]]"
   - "[[US-0145 Track listening]]"
@@ -42,7 +43,7 @@ Two reviews of the first draft of this note (and the discussion before them) nar
 - the episode reaches its end, or another episode starts;
 - the playback speed changes, so a segment has one speed;
 - the listener seeks or skips, since a jump is not listening;
-- the route changes (the episode is moved to a different context, for example it starts to play from the queue).
+- the route changes (for example a queued episode starts, which adds the Queue step).
 
 A resume rewind ([[ADR-0005 Position persistence cadence and resume rewind]]) is not a jump: the next segment simply starts at the rewound position.
 
@@ -50,15 +51,15 @@ A resume rewind ([[ADR-0005 Position persistence cadence and resume rewind]]) is
 
 **What a segment records.**
 
-- The episode and show, by the keys that agree across devices ([[ADR-0055 Logged and synced data is keyed by identities that agree across devices]]), plus their titles as they were, so history still reads after the show is removed. There is no foreign key into the state tables.
+- The episode and show, by the keys that agree across devices ([[ADR-0056 Logged and synced data is keyed by identities that agree across devices]]), plus their titles as they were, so history still reads after the show is removed. There is no foreign key into the state tables.
 - The device, the start and end in UTC, and the device's UTC offset at the start, so days and years bucket in the listener's own time.
 - The start and end position in episode time, and the speed.
 - **Listened time**: the wall time the engine actually played, excluding paused time and buffering. This is measured, not taken from the difference between two positions or two clocks. Content covered is listened time × speed.
 - The silence-trimming setting in effect. Time saved by trimming needs the engine to report the audio it skipped; if it cannot, the saving by trimming is not measurable and [[US-0262 See time saved by speed and silence trimming]] only gets the speed part.
-- The route the episode was played from, and whether it came from the queue, copied as they were at the start with names as they were then. They are two fields, not "queue as the first step of the route": a queued entry carries the route it was queued from ([[ADR-0046 Queued episodes play before the active playlist resumes]]), and that route decides which settings applied ([[ADR-0044 An episode's settings come from the context it is played from]]). "From the queue" says how it started, the route says whose values it used.
+- The route the episode was played from, as it was at the start, with names as they were then. When the episode came from the queue the route has a leading Queue step, and queued-versus-direct is derived from it, with no separate field ([[ADR-0054 Queued playback adds a queue step at the head of its route]]). The origin route, the route without that step, decides which settings applied ([[ADR-0044 An episode's settings come from the context it is played from]]) and is what "by source" statistics group on.
 - The reason it ended.
 
-**The open segment lives in `play_context`.** The single-row `play_context` table (already written on the position cadence) gains the columns for the segment in progress: its start, start position, speed, route, whether it is from the queue, and the listened time so far. The cadence write updates them with the position, in the same transaction. When the segment closes, one row is inserted into the log and the open columns are cleared. So the log only ever has closed rows, is never updated, and has nothing to say about "open" when it syncs.
+**The open segment lives in `play_context`.** The single-row `play_context` table (already written on the position cadence) gains the columns for the segment in progress: its start, start position, speed, route (with any Queue step), and the listened time so far. The cadence write updates them with the position, in the same transaction. When the segment closes, one row is inserted into the log and the open columns are cleared. So the log only ever has closed rows, is never updated, and has nothing to say about "open" when it syncs.
 
 **A killed app.** If `play_context` holds an open segment at launch, the app was killed. The segment is closed at its last update, with the reason `app killed`.
 
@@ -68,7 +69,7 @@ A resume rewind ([[ADR-0005 Position persistence cadence and resume rewind]]) is
 
 **Seeks while paused** make no segment, so a count of seeks from the log misses them. That is accepted for [[US-0264 See counts of my listening actions]].
 
-**Pause, export and erase** ([[US-0266 Pause or erase my listening history]]). "Listening history" means the playback segments and nothing else. Pausing stops new segments from being written. Erasing deletes the local rows. How an erase reaches other devices, and stops them from uploading old rows again, is a sync question, handled by the tombstone rule in [[ADR-0055 Logged and synced data is keyed by identities that agree across devices]].
+**Pause, export and erase** ([[US-0266 Pause or erase my listening history]]). "Listening history" means the playback segments and nothing else. Pausing stops new segments from being written. Erasing deletes the local rows. How an erase reaches other devices, and stops them from uploading old rows again, is a sync question, handled by the tombstone rule in [[ADR-0056 Logged and synced data is keyed by identities that agree across devices]].
 
 **Not in this decision.**
 
