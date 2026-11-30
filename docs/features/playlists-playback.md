@@ -59,6 +59,11 @@ These are the operational rules around the active playlist. The choice of the ne
   - **A restore still resumes the stored episode** with its stored context, as it does when its playlist has been deleted. The rule above applies when that episode finishes.
   - **The library's compact rows** show their counts as each resolution completes, without a loading screen ([[US-0238 The app opens straight into the library without a loading screen]]), and a playlist that fails shows a small error state on its row.
 
+## Future work
+
+- **Resolve early.** The next episode is resolved when the finished one ends ([[ADR-0049 Playback moves on to whatever follows the finished episode in the re-resolved playlist]], [[ADR-0056 A playlist is resolved from a fresh read of the episodes it needs]]). Resolving in the last seconds and keeping the successor would remove the gap between episodes, at the cost of missing an edit made in those seconds. Not built; revisit if the gap is audible.
+- **An index for library rows.** If resolving many playlists for their counts through reads is too slow, a cached slim index is the alternative, with the invalidation cost in ADR-0056.
+
 ## Related
 
 - Until playlist playback is built the player does not auto-advance

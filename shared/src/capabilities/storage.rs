@@ -3,7 +3,8 @@ use facet::Facet;
 use serde::{Deserialize, Serialize};
 
 use crate::domain::{
-    DownloadStatus, Episode, EpisodeSource, PlaybackStatus, StoredPlaylist, Subscription,
+    DownloadStatus, Episode, EpisodeSource, PlaybackStatus, ResolverEpisode, StoredPlaylist,
+    Subscription,
 };
 use crate::settings::{SavedSettings, SettingsScope};
 
@@ -91,6 +92,12 @@ pub enum StorageOperation {
     SavePlaylist(StoredPlaylist),
     /// Every saved playlist, as `StorageResult::Playlists`.
     LoadAllPlaylists,
+    /// The slim rows of the episodes of these shows, or of every show when `None`, as
+    /// `StorageResult::ResolverEpisodes`, in no particular order. What resolving a playlist
+    /// reads (ADR-0056). Episodes removed from their feed are included.
+    ListEpisodesForResolution {
+        subscription_ids: Option<Vec<String>>,
+    },
     /// Removes the playlist, its sources and rules, and it as a source of any other
     /// playlist. Deleting a subscription likewise removes it as a source.
     DeletePlaylist {
@@ -119,6 +126,8 @@ pub enum StorageResult {
     AllSettings(Vec<SavedSettings>),
     /// Answer to `LoadAllPlaylists`.
     Playlists(Vec<StoredPlaylist>),
+    /// Answer to `ListEpisodesForResolution`.
+    ResolverEpisodes(Vec<ResolverEpisode>),
     NotFound,
     Error(String),
 }

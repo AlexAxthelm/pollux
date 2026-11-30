@@ -50,3 +50,18 @@ pub struct Episode {
     pub file_size_bytes: Option<u64>,
     pub local_path: Option<String>,
 }
+
+/// What resolving a playlist needs to know about an episode, and nothing more: which show it
+/// is from, when it came out, its title (for the Title filter) and how far along it is.
+/// Descriptions, files and artwork are most of an [`Episode`] and are left out so that a
+/// resolution over a large library does not move them across the shell boundary
+/// (ADR-0056). Once an episode is chosen, playback reads the whole thing by id.
+#[derive(Facet, Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ResolverEpisode {
+    pub id: String,
+    pub subscription_id: String,
+    pub title: String,
+    pub pub_date: Option<i64>,
+    pub playback_status: PlaybackStatus,
+    pub playback_position_secs: Option<u32>,
+}

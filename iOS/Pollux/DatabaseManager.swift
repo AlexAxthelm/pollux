@@ -85,6 +85,8 @@ actor DatabaseManager {
             try await savePlaylist(playlist)
         case .loadAllPlaylists:
             try loadAllPlaylists()
+        case let .listEpisodesForResolution(subscriptionIds):
+            try listEpisodesForResolution(subscriptionIds: subscriptionIds)
         case let .deletePlaylist(id):
             try await deletePlaylist(id: id)
         default:

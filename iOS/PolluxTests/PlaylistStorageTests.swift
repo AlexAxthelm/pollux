@@ -152,4 +152,68 @@ struct PlaylistStorageTests {
         }
         #expect(count == 1)
     }
+
+    private func seedShows(_ db: DatabaseManager) async throws {
+        for (id, title) in [("a", "A"), ("b", "B"), ("c", "C")] {
+            let sub = Subscription(
+                id: id, feedUrl: "https://example.com/\(id).rss", title: title, artworkUrl: nil,
+                description: nil, lastRefreshed: nil, createdAt: 0, etag: nil, lastModified: nil,
+                lastRefreshError: nil, retryAfterUntil: nil,
+            )
+            try await db.execute(.upsertSubscription(sub))
+        }
+        for (episode, show, status, position) in [
+            ("a1", "a", PlaybackStatus.unplayed, nil as UInt32?),
+            ("a2", "a", .inProgress, 90),
+            ("b1", "b", .played, 0),
+            ("c1", "c", .unplayed, nil),
+        ] {
+            try await db.execute(.upsertEpisode(Episode(
+                id: episode, feedGuid: "guid-\(episode)", subscriptionId: show,
+                title: "Title \(episode)", description: "long show notes", pubDate: 100,
+                durationSecs: 600, enclosureUrl: "https://example.com/\(episode).mp3",
+                artworkUrl: nil, playbackStatus: status, playbackPositionSecs: position,
+                downloadStatus: .notDownloaded, isFlagged: false, fileSizeBytes: nil,
+                localPath: nil,
+            )))
+        }
+    }
+
+    private func resolverRows(
+        _ db: DatabaseManager, _ ids: [String]?,
+    ) async throws -> [ResolverEpisode] {
+        guard case let .resolverEpisodes(rows) = try await db.execute(
+            .listEpisodesForResolution(subscriptionIds: ids))
+        else {
+            Issue.record("Expected .resolverEpisodes")
+            return []
+        }
+        return rows.sorted { $0.id < $1.id }
+    }
+
+    @Test func `resolution reads only the asked-for shows, as slim rows`() async throws {
+        let db = try makeManager()
+        try await seedShows(db)
+        let rows = try await resolverRows(db, ["a", "c"])
+        #expect(rows.map(\.id) == ["a1", "a2", "c1"])
+        let started = rows.first { $0.id == "a2" }
+        #expect(started?.playbackStatus == .inProgress)
+        #expect(started?.playbackPositionSecs == 90)
+        #expect(started?.title == "Title a2")
+        #expect(started?.subscriptionId == "a")
+        #expect(started?.pubDate == 100)
+    }
+
+    @Test func `resolution with no show list reads every show`() async throws {
+        let db = try makeManager()
+        try await seedShows(db)
+        #expect(try await resolverRows(db, nil).map(\.id) == ["a1", "a2", "b1", "c1"])
+    }
+
+    @Test func `an empty or unknown show list reads nothing`() async throws {
+        let db = try makeManager()
+        try await seedShows(db)
+        #expect(try await resolverRows(db, []).isEmpty)
+        #expect(try await resolverRows(db, ["gone"]).isEmpty)
+    }
 }

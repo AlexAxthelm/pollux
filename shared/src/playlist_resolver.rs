@@ -3,11 +3,11 @@
 //! ADR-0053.
 
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::domain::{
-    AgeEnd, Episode, PlaybackRoute, PlaybackStatus, Playlist, PlaylistRule, PlaylistSource,
-    PlaylistStatus, Polarity, SortDirection,
+    AgeEnd, PlaybackRoute, PlaybackStatus, Playlist, PlaylistRule, PlaylistSource, PlaylistStatus,
+    Polarity, ResolverEpisode, SortDirection,
 };
 
 /// The most work one resolution may do before it fails, counting every playlist expanded
@@ -32,7 +32,80 @@ pub struct Library {
     /// read this order.
     pub subscriptions: Vec<String>,
     /// Episodes by subscription id, in no particular order.
-    pub episodes: HashMap<String, Vec<Episode>>,
+    pub episodes: HashMap<String, Vec<ResolverEpisode>>,
+}
+
+impl Library {
+    /// A library from what storage returned: the playlists, the subscription ids in the
+    /// library's order, and the slim episode rows of the shows that were asked for, in any
+    /// order. A row whose show is not in `subscriptions` is still kept under its show, so a
+    /// show named directly by a playlist resolves even if it has left the list.
+    pub fn from_rows(
+        playlists: impl IntoIterator<Item = Playlist>,
+        subscriptions: Vec<String>,
+        rows: Vec<ResolverEpisode>,
+    ) -> Library {
+        let mut episodes: HashMap<String, Vec<ResolverEpisode>> = HashMap::new();
+        for row in rows {
+            episodes
+                .entry(row.subscription_id.clone())
+                .or_default()
+                .push(row);
+        }
+        Library {
+            playlists: playlists.into_iter().map(|p| (p.id.clone(), p)).collect(),
+            subscriptions,
+            episodes,
+        }
+    }
+}
+
+/// The shows a resolution of one playlist can read, so that only their episodes are fetched
+/// (ADR-0056).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RequiredShows {
+    /// An All shows source is reachable: every show.
+    All,
+    /// Exactly these shows, by id.
+    Only(BTreeSet<String>),
+}
+
+impl RequiredShows {
+    /// The ids to ask storage for, or `None` for every show.
+    pub fn ids(&self) -> Option<Vec<String>> {
+        match self {
+            RequiredShows::All => None,
+            RequiredShows::Only(ids) => Some(ids.iter().cloned().collect()),
+        }
+    }
+}
+
+/// The shows reachable from `root` through its sources and the playlists they include.
+/// A superset of what one resolution reads (the path cut leaves out some branches), which
+/// costs a few extra rows and never a missing one. Walks with a worklist, so a long chain
+/// or a loop is no problem, and a playlist that does not exist adds nothing.
+pub fn required_shows(playlists: &HashMap<String, Playlist>, root: &str) -> RequiredShows {
+    let mut shows = BTreeSet::new();
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut pending: Vec<&str> = vec![root];
+    while let Some(id) = pending.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let Some(playlist) = playlists.get(id) else {
+            continue;
+        };
+        for entry in &playlist.sources {
+            match &entry.source {
+                PlaylistSource::Subscription { id } => {
+                    shows.insert(id.clone());
+                }
+                PlaylistSource::Playlist { id } => pending.push(id.as_str()),
+                PlaylistSource::AllShows => return RequiredShows::All,
+            }
+        }
+    }
+    RequiredShows::Only(shows)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,7 +133,7 @@ pub struct RouteStepRef<'a> {
 /// step (ADR-0054); queue playback adds it.
 #[derive(Debug, Clone)]
 pub struct Occurrence<'a> {
-    pub episode: &'a Episode,
+    pub episode: &'a ResolverEpisode,
     /// Root first: the resolved playlist and its entry, then the playlist that entry
     /// included and its entry, and so on to the entry that provided the show.
     pub route: Vec<RouteStepRef<'a>>,
@@ -128,7 +201,7 @@ struct SourceKey {
 
 #[derive(Debug, Clone)]
 struct Item<'a> {
-    episode: &'a Episode,
+    episode: &'a ResolverEpisode,
     source: SourceKey,
     /// Innermost step first (see `resolve_with_bound`).
     route: Vec<RouteStepRef<'a>>,
@@ -236,7 +309,7 @@ impl<'a> Walk<'a> {
         Ok(items)
     }
 
-    fn show_episodes(&self, subscription_id: &str) -> Vec<&'a Episode> {
+    fn show_episodes(&self, subscription_id: &str) -> Vec<&'a ResolverEpisode> {
         self.library
             .episodes
             .get(subscription_id)
@@ -247,11 +320,11 @@ impl<'a> Walk<'a> {
 
 /// Newest first, undated last; equal dates fall back to the episode id so the order is
 /// stable between resolutions.
-fn natural_order(a: &Episode, b: &Episode) -> Ordering {
+fn natural_order(a: &ResolverEpisode, b: &ResolverEpisode) -> Ordering {
     by_age(a, b, SortDirection::Desc).then_with(|| a.id.cmp(&b.id))
 }
 
-fn sort_natural(episodes: &mut [&Episode]) {
+fn sort_natural(episodes: &mut [&ResolverEpisode]) {
     episodes.sort_by(|a, b| natural_order(a, b));
 }
 
@@ -261,7 +334,7 @@ fn sort_natural_items(items: &mut [Item<'_>]) {
 
 /// Compares by release time in `direction`, with undated episodes after dated ones in
 /// both directions.
-fn by_age(a: &Episode, b: &Episode, direction: SortDirection) -> Ordering {
+fn by_age(a: &ResolverEpisode, b: &ResolverEpisode, direction: SortDirection) -> Ordering {
     match (a.pub_date, b.pub_date) {
         (Some(x), Some(y)) => match direction {
             SortDirection::Asc => x.cmp(&y),
@@ -365,7 +438,7 @@ fn retain_by(
 
 /// `Played` is the stored mark. `InProgress` is derived: not played, position not at the
 /// start. `NotPlayed` is anything not marked played, started or not.
-fn matches_status(episode: &Episode, status: PlaylistStatus) -> bool {
+fn matches_status(episode: &ResolverEpisode, status: PlaylistStatus) -> bool {
     let played = episode.playback_status == PlaybackStatus::Played;
     match status {
         PlaylistStatus::Played => played,
@@ -380,25 +453,15 @@ fn matches_status(episode: &Episode, status: PlaylistStatus) -> bool {
 mod tests {
     use super::*;
     use crate::domain::PlaylistSourceEntry;
-    use crate::domain::{DownloadStatus, PlaybackStatus};
 
-    fn episode(id: &str, subscription: &str, pub_date: Option<i64>) -> Episode {
-        Episode {
+    fn episode(id: &str, subscription: &str, pub_date: Option<i64>) -> ResolverEpisode {
+        ResolverEpisode {
             id: id.to_string(),
-            feed_guid: id.to_string(),
             subscription_id: subscription.to_string(),
             title: id.to_string(),
-            description: None,
             pub_date,
-            duration_secs: None,
-            enclosure_url: format!("https://example.com/{id}.mp3"),
-            artwork_url: None,
             playback_status: PlaybackStatus::Unplayed,
             playback_position_secs: None,
-            download_status: DownloadStatus::NotDownloaded,
-            is_flagged: false,
-            file_size_bytes: None,
-            local_path: None,
         }
     }
 
@@ -427,7 +490,7 @@ mod tests {
         }
     }
 
-    fn library(playlists: Vec<Playlist>, shows: &[(&str, Vec<Episode>)]) -> Library {
+    fn library(playlists: Vec<Playlist>, shows: &[(&str, Vec<ResolverEpisode>)]) -> Library {
         Library {
             playlists: playlists.into_iter().map(|p| (p.id.clone(), p)).collect(),
             subscriptions: shows.iter().map(|(id, _)| (*id).to_string()).collect(),
@@ -469,7 +532,7 @@ mod tests {
     }
 
     /// Show `a` has a1 (oldest) .. a3 (newest); show `b` has b1, b2.
-    fn two_shows() -> Vec<(&'static str, Vec<Episode>)> {
+    fn two_shows() -> Vec<(&'static str, Vec<ResolverEpisode>)> {
         vec![
             (
                 "a",
@@ -936,7 +999,7 @@ mod tests {
         assert_eq!(ids(resolve(&lib, "p")), ["fresh", "started", "rewound"]);
     }
 
-    fn titled(id: &str, title: &str, date: i64) -> Episode {
+    fn titled(id: &str, title: &str, date: i64) -> ResolverEpisode {
         let mut e = episode(id, "a", Some(date));
         e.title = title.to_string();
         e
@@ -981,7 +1044,7 @@ mod tests {
     #[test]
     fn rolling_window_example_from_the_rules_note() {
         // Not played, oldest first, First N. Library A..E, A playing (stored as started).
-        let mut eps: Vec<Episode> = ["A", "B", "C", "D", "E"]
+        let mut eps: Vec<ResolverEpisode> = ["A", "B", "C", "D", "E"]
             .iter()
             .zip(1..)
             .map(|(id, date)| episode(id, "a", Some(date)))
@@ -1123,7 +1186,8 @@ mod tests {
     #[test]
     fn all_shows_counts_every_show_even_when_empty() {
         let names: Vec<String> = (0..50).map(|i| format!("s{i}")).collect();
-        let shows: Vec<(&str, Vec<Episode>)> = names.iter().map(|n| (n.as_str(), vec![])).collect();
+        let shows: Vec<(&str, Vec<ResolverEpisode>)> =
+            names.iter().map(|n| (n.as_str(), vec![])).collect();
         let lib = library(vec![playlist("p", vec![all_shows()], vec![])], &shows);
         // The playlist, the entry, and 50 shows.
         assert!(resolve_with_bound(&lib, "p", 52).is_ok());
@@ -1243,7 +1307,7 @@ mod tests {
     /// `cargo test -p shared --release -- --ignored --nocapture measure_` and read the
     /// times. It is here for ADR-0053's performance pass, which sets the work bound.
     fn big_library(playlists: Vec<Playlist>) -> Library {
-        let shows: Vec<(String, Vec<Episode>)> = (0..200)
+        let shows: Vec<(String, Vec<ResolverEpisode>)> = (0..200)
             .map(|s| {
                 let id = format!("show{s:03}");
                 let episodes = (0..500)
@@ -1337,5 +1401,89 @@ mod tests {
                 Err(e) => format!("fails with {e:?}"),
             }
         );
+    }
+
+    fn graph(playlists: Vec<Playlist>) -> HashMap<String, Playlist> {
+        playlists.into_iter().map(|p| (p.id.clone(), p)).collect()
+    }
+
+    fn only(ids: &[&str]) -> RequiredShows {
+        RequiredShows::Only(ids.iter().map(|s| s.to_string()).collect())
+    }
+
+    #[test]
+    fn required_shows_are_the_shows_a_playlist_names() {
+        let g = graph(vec![playlist("p", vec![show("a"), show("b")], vec![])]);
+        assert_eq!(required_shows(&g, "p"), only(&["a", "b"]));
+        assert_eq!(
+            required_shows(&g, "p").ids(),
+            Some(vec!["a".to_string(), "b".to_string()])
+        );
+    }
+
+    #[test]
+    fn required_shows_follow_included_playlists_and_ignore_unreachable_ones() {
+        let g = graph(vec![
+            playlist("outer", vec![show("a"), included("inner")], vec![]),
+            playlist("inner", vec![show("b")], vec![]),
+            playlist("elsewhere", vec![show("z")], vec![]),
+        ]);
+        assert_eq!(required_shows(&g, "outer"), only(&["a", "b"]));
+    }
+
+    #[test]
+    fn required_shows_end_on_a_loop_and_ignore_a_missing_playlist() {
+        let g = graph(vec![
+            playlist(
+                "a",
+                vec![included("b"), included("gone"), show("x")],
+                vec![],
+            ),
+            playlist("b", vec![included("a"), show("y")], vec![]),
+        ]);
+        assert_eq!(required_shows(&g, "a"), only(&["x", "y"]));
+    }
+
+    #[test]
+    fn an_all_shows_source_anywhere_on_the_graph_needs_every_show() {
+        let g = graph(vec![
+            playlist("outer", vec![show("a"), included("inner")], vec![]),
+            playlist("inner", vec![all_shows()], vec![]),
+        ]);
+        assert_eq!(required_shows(&g, "outer"), RequiredShows::All);
+        assert_eq!(required_shows(&g, "outer").ids(), None);
+    }
+
+    #[test]
+    fn a_long_chain_does_not_overflow_the_walk() {
+        let g = graph(
+            (0..100_000)
+                .map(|i| {
+                    let next = if i + 1 < 100_000 {
+                        included(&format!("p{}", i + 1))
+                    } else {
+                        show("end")
+                    };
+                    playlist(&format!("p{i}"), vec![next], vec![])
+                })
+                .collect(),
+        );
+        assert_eq!(required_shows(&g, "p0"), only(&["end"]));
+    }
+
+    #[test]
+    fn a_library_groups_rows_by_show_and_resolves() {
+        let rows = vec![
+            episode("a2", "a", Some(20)),
+            episode("b1", "b", Some(15)),
+            episode("a1", "a", Some(10)),
+        ];
+        let lib = Library::from_rows(
+            vec![playlist("p", vec![all_shows()], vec![])],
+            vec!["a".to_string(), "b".to_string()],
+            rows,
+        );
+        assert_eq!(ids(resolve(&lib, "p")), ["a2", "b1", "a1"]);
+        assert_eq!(lib.episodes["a"].len(), 2);
     }
 }

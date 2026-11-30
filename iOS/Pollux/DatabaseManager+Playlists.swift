@@ -71,6 +71,39 @@ extension DatabaseManager {
         return .playlists(playlists)
     }
 
+    /// The slim rows a playlist is resolved from (ADR-0056): the episodes of these shows, or of
+    /// every show for `nil`. Episodes removed from their feed are included. Unordered; the core
+    /// orders them. A show with no episodes, or an unknown id, adds nothing.
+    func listEpisodesForResolution(subscriptionIds: [String]?) throws -> StorageResult {
+        let columns = """
+        id, subscription_id, title, pub_date, playback_status, playback_position_secs
+        """
+        let rows = try db.read { db -> [Row] in
+            guard let subscriptionIds else {
+                return try Row.fetchAll(db, sql: "SELECT \(columns) FROM episodes")
+            }
+            // A show per placeholder; a library has far fewer than SQLite's variable limit.
+            let marks = databaseQuestionMarks(count: subscriptionIds.count)
+            return try Row.fetchAll(
+                db,
+                sql: "SELECT \(columns) FROM episodes WHERE subscription_id IN (\(marks))",
+                arguments: StatementArguments(subscriptionIds),
+            )
+        }
+        return .resolverEpisodes(
+            rows.map { row in
+                ResolverEpisode(
+                    id: row["id"],
+                    subscriptionId: row["subscription_id"],
+                    title: row["title"],
+                    pubDate: row["pub_date"],
+                    playbackStatus: Self.playbackStatus(from: row["playback_status"]),
+                    playbackPositionSecs: row["playback_position_secs"],
+                )
+            },
+        )
+    }
+
     /// Removes the playlist, its own settings, and it as a source of every other playlist.
     func deletePlaylist(id: String) async throws -> StorageResult {
         try await db.write { db in
