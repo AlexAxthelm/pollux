@@ -15,66 +15,67 @@ How a playlist plays, and how one becomes the active playlist. The data model is
 
 ## Behavior
 
-- Sequential playback through episodes, in playlist order
-    - Alternate behavior (configurable): play first unplayed episode in playlist
-      on next-episode, rather than play next in sequence ("play from top" rather
-      than "play next")
+- Sequential playback through episodes, in playlist order. The playlist is resolved again each time playback moves on, and "next" is what follows the episode that just finished ([[ADR-0049 Playback moves on to whatever follows the finished episode in the re-resolved playlist]]).
+    - Alternate behavior (configurable per playlist, default from global): **From the top** plays the first
+      episode that is not played in the re-resolved list on advance (and ends if all are played), instead of **Play next**. It is the active
+      playlist's own value and does not follow the settings route ([[ADR-0044 An episode's settings come from the context it is played from]])
+- No manual Next or Previous in the first version, in the app or on the lock screen; the 30s and 15s skips stay and do not move into another episode ([[ADR-0009 Next and previous track are disabled on the lock screen]]). See [[US-0257 Go to the next or previous episode by hand]].
 - Current position tracked (which episode, timestamp within episode)
 - Pause and resume supported
 - Episodes in a playlist may or may not be downloaded; download status visible
   per episode
-- An episode may appear in a playlist more than once if explicitly added by the
-  user; otherwise duplicates are suppressed (configurable)
+- Duplicates are removed by the playlist's Deduplicate filter, which is on by default and
+  can be moved or turned off ([[playlists-rules]]). With it off an episode can appear more
+  than once, each time with its own settings route ([[ADR-0044 An episode's settings come from the context it is played from]])
 - A playlist with no rules applied includes all episodes from its sources
 
-**Playlist persistence:** The active playlist persists through fully closing the
-app and reappears on next open. The active playlist becomes inactive only when it
-reaches its end.
+**Playlist persistence:** the active playlist persists through fully closing the app, and becomes inactive when playback ends ([[ADR-0029 The active playlist is set by where playback started]]).
 
-## Active Queue
+## Active playlist
 
-There is one active playlist at a time. Activating a new playlist evicts the
-previous one.
+There is one active playlist at a time, set by where in the UI playback started: a playlist page, a show page, or a row in the library. The activation rules, and the first-version gap that pressing play on an inactive row always starts at the first episode, are in [[ADR-0029 The active playlist is set by where playback started]].
 
-The active context is determined by **where in the UI the user initiated
-playback**, not by which playlists happen to contain that episode:
-- Playing from a playlist view → that playlist becomes active
-- Playing from a subscription view → that subscription (implicit playlist) becomes active
-- Playing from the library → the library (implicit all-subscriptions playlist)
-  becomes active
+**Episode ordering note:** The playlist's list is not dragged into order; episodes are pinned instead, and pinned episodes can be dragged within their group (later). Pinning an episode to the top
+or end adds a "Manual ordering" sort to the rules (not MVP;
+see [[ADR-0051 Pinned episodes are a per-playlist list that the Manual ordering sort uses]] and [[US-0242 Order a playlist by hand with top and end pools]]).
 
-**Activating a playlist:**
-- Pressing play on an episode within a playlist view sets that playlist as active
-  and begins playback at that episode
-- Pressing play on a playlist from the library resumes from the current position
-  if already active, or begins from the first episode if not
+**Queue:** A separate queue plays before the active playlist resumes, without
+changing it. See [[ADR-0046 Queued episodes play before the active playlist resumes]].
+*Not built yet.*
 
-**Episode ordering note:** There is no drag-to-reorder. To pin specific episodes
-to the front, a rule should be used. This will be a later rule type.
+## When playback ends, fails or is restored
+
+These are the operational rules around the active playlist. The choice of the next episode, and what an edit does to the playing episode, are in [[ADR-0049 Playback moves on to whatever follows the finished episode in the re-resolved playlist]].
+
+- **If the active playlist is deleted**, it is the same case as an edit that removes the playing episode ([[ADR-0049 Playback moves on to whatever follows the finished episode in the re-resolved playlist]]): the playing episode finishes with the context it started with, and playback then ends. The queue keeps playing, because it is not part of the playlist ([[ADR-0046 Queued episodes play before the active playlist resumes]]), and playback ends when it empties, since there is no playlist to resume. Other playlists that include the deleted one drop it as a source. The delete confirmation says when the playlist is playing ("It is playing now; it will finish this episode and stop"). The player's "From:" row then keeps the playlist's name as it was when the episode started, and is not tappable ([[player]]).
+- **If the app closes and restarts before the playing episode has finished**, the episode is reopened with its stored context (the route and resolved settings), also when its playlist has since been deleted or changed. Restoring an active context restores that context. Once the episode finishes, playback ends as above. An episode that was marked played by hand is not restored, as [[ADR-0012 The play context is restored on launch with capped save retries]] says.
+- Pausing near the end of an episode does not finish it; see [[ADR-0052 Pausing near the end does not mark an episode played]].
+- **A failed resolution** (the work bound is passed, [[ADR-0053 Resolution is bounded by the work it does, and playlists have no episode limit]], or a storage read fails) is different from an empty playlist, which is valid, and from reaching the end.
+  - **Activating a playlist** resolves it first. If it fails, the current playlist keeps playing, the new one shows "This playlist could not be loaded", and nothing is evicted. An empty playlist is valid to have and to view, but it is not activated: pressing play on it leaves the current playback alone and shows "This playlist is empty".
+  - **At an advance,** the finished episode is completed as usual (marked played, position reset, saved context cleared, [[ADR-0002 Played is decided when the listener leaves an episode]]). In the running session the player stays on the playlist with the anchor kept in memory, shows "Couldn't load the playlist", and Play retries the resolution, not the episode that finished. This waiting state is **not saved**: if the app restarts first, the player is inactive and nothing is restored. A failure can happen if the library or the rules changed so that the resolution now costs more than the bound, or on a transient read error.
+  - **A restore still resumes the stored episode** with its stored context, as it does when its playlist has been deleted. The rule above applies when that episode finishes.
+  - **The library's compact rows** show their counts as each resolution completes, without a loading screen ([[US-0238 The app opens straight into the library without a loading screen]]), and a playlist that fails shows a small error state on its row.
 
 ## Related
 
-- The player has no auto-advance until playlists exist:
-  [[ADR-0006 No auto-advance until playlists exist]].
+- Until playlist playback is built the player does not auto-advance
+  ([[ADR-0006 No auto-advance until playlists exist]]); [[ADR-0049 Playback moves on to whatever follows the finished episode in the re-resolved playlist]] replaces that.
 - Playback remembers what it was started from:
   [[ADR-0007 Playback source is separate from the episode's feed]].
 
 ## Decisions
 
 - [[ADR-0029 The active playlist is set by where playback started]]
+- [[ADR-0049 Playback moves on to whatever follows the finished episode in the re-resolved playlist]]
+- [[ADR-0046 Queued episodes play before the active playlist resumes]]
+- [[ADR-0042 A playlist owns an ordered list of hand-picked episodes as a source]]
+- [[ADR-0051 Pinned episodes are a per-playlist list that the Manual ordering sort uses]]
 
 ## Open questions
 
-- #needs-decision **Can episodes be reordered by hand?** The text above says "There is
-  no drag-to-reorder. To pin specific episodes to the front, a rule should be used."
-  The context menu in [[episode]] offers "Move to top / Move to bottom" when viewing an
-  episode within a playlist, and [[US-0204 Episodes can be reordered in playlists]] asks to
-  reorder specific episodes (its note leans toward an episode-specific rule). Both are kept
-  as originally written.
-- #needs-decision **How does queueing an episode fit?**
-  [[US-0152 Queue]] asks to queue an episode so it plays without changing the playlist
-  being listened to. The spec says activating a playlist evicts the previous one and has no
-  queue.
+Reordering by hand is decided in
+[[ADR-0051 Pinned episodes are a per-playlist list that the Manual ordering sort uses]]; queueing
+in [[ADR-0046 Queued episodes play before the active playlist resumes]].
 
 ## User stories
 
