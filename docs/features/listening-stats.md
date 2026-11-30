@@ -22,6 +22,18 @@ I'd like for this to also help me identify listening time (and habits)
 per-device (I listen to these podcasts on my phone, and these other ones on my
 laptop)
 
+## Playback source
+
+Listening events retain the playing episode's route, including a leading Queue
+step when it started from the queue ([[ADR-0054 Queued playback adds a queue step at the head of its route]]).
+"By source" groups listening time by the origin playlist or subscription.
+"Queued versus direct" is derived from the queue prefix, without a separately
+stored flag. These dimensions can be combined to compare how a source was heard.
+The recorded route stays historical even after the queue entry is consumed or
+the source playlist changes.
+
+*Not built yet:* listening events, route attribution and statistics aggregation.
+
 ## User stories
 
 ```base

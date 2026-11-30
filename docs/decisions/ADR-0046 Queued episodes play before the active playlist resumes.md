@@ -1,14 +1,17 @@
 ---
 type: decision
-status: accepted
+status: superseded
 feature:
   - "[[playlists-playback]]"
   - "[[player]]"
 related:
+  - "[[ADR-0054 Queued playback adds a queue step at the head of its route]]"
   - "[[US-0152 Queue]]"
   - "[[ADR-0029 The active playlist is set by where playback started]]"
 ---
 # Queued episodes play before the active playlist resumes
+
+**Superseded in part by [[ADR-0054 Queued playback adds a queue step at the head of its route]]:** the started queue entry's route representation now includes an optional Queue step at the head of the playback route. The original decision is preserved below; its other rules remain in force through ADR-0054.
 
 ## Context
 
