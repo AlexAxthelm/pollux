@@ -114,8 +114,8 @@ impl<'a> Walk<'a> {
         self.path.push(playlist.id.as_str());
 
         let mut items: Vec<Item<'a>> = Vec::new();
-        for (section, source) in playlist.sources.iter().enumerate() {
-            match source {
+        for (section, entry) in playlist.sources.iter().enumerate() {
+            match &entry.source {
                 PlaylistSource::Subscription { id } => {
                     let mut episodes = self.show_episodes(id);
                     self.charge(episodes.len())?;
@@ -313,6 +313,7 @@ fn matches_status(episode: &Episode, status: PlaylistStatus) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::PlaylistSourceEntry;
     use crate::domain::{DownloadStatus, PlaybackStatus};
 
     fn episode(id: &str, subscription: &str, pub_date: Option<i64>) -> Episode {
@@ -335,15 +336,23 @@ mod tests {
         }
     }
 
-    fn show(id: &str) -> PlaylistSource {
-        PlaylistSource::Subscription { id: id.to_string() }
+    fn entry(source: PlaylistSource) -> PlaylistSourceEntry {
+        PlaylistSourceEntry::new(source)
     }
 
-    fn included(id: &str) -> PlaylistSource {
-        PlaylistSource::Playlist { id: id.to_string() }
+    fn show(id: &str) -> PlaylistSourceEntry {
+        entry(PlaylistSource::Subscription { id: id.to_string() })
     }
 
-    fn playlist(id: &str, sources: Vec<PlaylistSource>, rules: Vec<PlaylistRule>) -> Playlist {
+    fn included(id: &str) -> PlaylistSourceEntry {
+        entry(PlaylistSource::Playlist { id: id.to_string() })
+    }
+
+    fn all_shows() -> PlaylistSourceEntry {
+        entry(PlaylistSource::AllShows)
+    }
+
+    fn playlist(id: &str, sources: Vec<PlaylistSourceEntry>, rules: Vec<PlaylistRule>) -> Playlist {
         Playlist {
             id: id.to_string(),
             name: id.to_string(),
@@ -422,10 +431,7 @@ mod tests {
 
     #[test]
     fn all_shows_is_one_big_show_newest_first() {
-        let lib = library(
-            vec![playlist("p", vec![PlaylistSource::AllShows], vec![])],
-            &two_shows(),
-        );
+        let lib = library(vec![playlist("p", vec![all_shows()], vec![])], &two_shows());
         assert_eq!(ids(resolve(&lib, "p")), ["a3", "b2", "a2", "b1", "a1"]);
     }
 
@@ -502,7 +508,7 @@ mod tests {
         let lib = library(
             vec![playlist(
                 "p",
-                vec![PlaylistSource::AllShows],
+                vec![all_shows()],
                 vec![PlaylistRule::SortBySource],
             )],
             &two_shows(),
@@ -516,7 +522,7 @@ mod tests {
         let lib = library(
             vec![playlist(
                 "p",
-                vec![PlaylistSource::AllShows],
+                vec![all_shows()],
                 vec![
                     PlaylistRule::SortByAge {
                         direction: SortDirection::Desc,
@@ -572,7 +578,7 @@ mod tests {
             vec![
                 playlist(
                     "p",
-                    vec![show("a"), PlaylistSource::AllShows],
+                    vec![show("a"), all_shows()],
                     vec![PlaylistRule::Deduplicate],
                 ),
                 playlist("off", vec![show("a"), show("a")], vec![]),
@@ -708,7 +714,7 @@ mod tests {
         assert!(resolve(&lib, "p0").is_ok());
     }
 
-    fn one_rule(source: Vec<PlaylistSource>, rule: PlaylistRule) -> Library {
+    fn one_rule(source: Vec<PlaylistSourceEntry>, rule: PlaylistRule) -> Library {
         library(vec![playlist("p", source, vec![rule])], &two_shows())
     }
 
@@ -742,7 +748,7 @@ mod tests {
     fn n_per_source_counts_all_shows_as_one_source_per_show() {
         // ADR-0050: one episode from each show.
         let lib = one_rule(
-            vec![PlaylistSource::AllShows],
+            vec![all_shows()],
             PlaylistRule::NPerSource {
                 count: 1,
                 direction: AgeEnd::Newest,
@@ -756,7 +762,7 @@ mod tests {
     fn n_per_source_counts_an_included_playlist_as_one_source() {
         let lib = library(
             vec![
-                playlist("all", vec![PlaylistSource::AllShows], vec![]),
+                playlist("all", vec![all_shows()], vec![]),
                 playlist(
                     "p",
                     vec![included("all")],

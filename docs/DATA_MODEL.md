@@ -111,7 +111,7 @@ See also: [[GLOSSARY]] — Playlist.
 
 A join entity between a Playlist and one of its sources. A source may be a
 Subscription, another Playlist (enabling meta-playlists), or the convenience **All shows** source that follows the library. Carries an ordering
-so that "by source" sorts are deterministic. Queue is not an allowed PlaylistSource;
+so that "by source" sorts are deterministic, and an **id of its own**, minted when the entry is added and kept when it is moved, which a playback route names ([[ADR-0044 An episode's settings come from the context it is played from]]). Removing a source and adding it again makes a new entry. Queue is not an allowed PlaylistSource;
 its playback-route step does not make it available to playlist resolution ([[ADR-0054 Queued playback adds a queue step at the head of its route]]).
 
 A further kind of source is the playlist's own **hand-picked list**: single episode ids,

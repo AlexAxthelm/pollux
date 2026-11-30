@@ -20,14 +20,14 @@ extension DatabaseManager {
             )
             try db.execute(sql: "DELETE FROM playlist_sources WHERE playlist_id = ?", arguments: [playlist.id])
             try db.execute(sql: "DELETE FROM playlist_rules WHERE playlist_id = ?", arguments: [playlist.id])
-            for (position, source) in playlist.sources.enumerated() {
-                let columns = Self.playlistSourceColumns(source)
+            for (position, entry) in playlist.sources.enumerated() {
+                let columns = Self.playlistSourceColumns(entry.source)
                 try db.execute(
                     sql: """
-                    INSERT INTO playlist_sources (playlist_id, position, kind, source_id)
-                    VALUES (?, ?, ?, ?)
+                    INSERT INTO playlist_sources (id, playlist_id, position, kind, source_id)
+                    VALUES (?, ?, ?, ?, ?)
                     """,
-                    arguments: [playlist.id, position, columns.kind, columns.id],
+                    arguments: [entry.id, playlist.id, position, columns.kind, columns.id],
                 )
             }
             for (position, json) in playlist.rules.enumerated() {
@@ -49,9 +49,17 @@ extension DatabaseManager {
                 let id: String = head["id"]
                 let sources = try Row.fetchAll(
                     db,
-                    sql: "SELECT kind, source_id FROM playlist_sources WHERE playlist_id = ? ORDER BY position",
+                    sql: """
+                    SELECT id, kind, source_id FROM playlist_sources
+                    WHERE playlist_id = ? ORDER BY position
+                    """,
                     arguments: [id],
-                ).compactMap { Self.playlistSource(kind: $0["kind"], id: $0["source_id"]) }
+                ).compactMap { row -> PlaylistSourceEntry? in
+                    guard let source = Self.playlistSource(kind: row["kind"], id: row["source_id"]) else {
+                        return nil
+                    }
+                    return PlaylistSourceEntry(id: row["id"], source: source)
+                }
                 let rules = try String.fetchAll(
                     db,
                     sql: "SELECT json FROM playlist_rules WHERE playlist_id = ? ORDER BY position",

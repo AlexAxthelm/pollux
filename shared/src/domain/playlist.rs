@@ -13,9 +13,32 @@ pub struct Playlist {
     pub name: String,
     /// In the order of the editor's Sources section; "by source" reads this order. No
     /// sources is an empty playlist (ADR-0050).
-    pub sources: Vec<PlaylistSource>,
+    pub sources: Vec<PlaylistSourceEntry>,
     /// One ordered stack, applied top to bottom (ADR-0047).
     pub rules: Vec<PlaylistRule>,
+}
+
+/// One entry in a playlist's Sources section: what it points at, and an id of its own.
+///
+/// The id is what a playback route names (ADR-0044, ADR-0054), not the target and not the
+/// position, so that reordering keeps the identity of the occurrence that is playing and
+/// removing a source and adding it again makes a new one. It is minted once, when the
+/// entry is added, and saved with the playlist from then on.
+#[derive(Facet, Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct PlaylistSourceEntry {
+    pub id: String,
+    pub source: PlaylistSource,
+}
+
+impl PlaylistSourceEntry {
+    /// A new entry for `source`, with a fresh id. Use this when the user adds a source;
+    /// keep the existing entry when one is only moved.
+    pub fn new(source: PlaylistSource) -> Self {
+        Self {
+            id: uuid::Uuid::new_v4().to_string(),
+            source,
+        }
+    }
 }
 
 #[derive(Facet, Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -106,7 +129,7 @@ pub enum PlaylistRule {
 pub struct StoredPlaylist {
     pub id: String,
     pub name: String,
-    pub sources: Vec<PlaylistSource>,
+    pub sources: Vec<PlaylistSourceEntry>,
     pub rules: Vec<String>,
 }
 
@@ -149,13 +172,13 @@ mod tests {
             id: "p".to_string(),
             name: "Morning".to_string(),
             sources: vec![
-                PlaylistSource::Subscription {
+                PlaylistSourceEntry::new(PlaylistSource::Subscription {
                     id: "a".to_string(),
-                },
-                PlaylistSource::Playlist {
+                }),
+                PlaylistSourceEntry::new(PlaylistSource::Playlist {
                     id: "q".to_string(),
-                },
-                PlaylistSource::AllShows,
+                }),
+                PlaylistSourceEntry::new(PlaylistSource::AllShows),
             ],
             rules: vec![
                 PlaylistRule::Deduplicate,
@@ -197,5 +220,27 @@ mod tests {
             .rules
             .push(r#"{"ByMood":{"mood":"calm"}}"#.to_string());
         assert!(Playlist::from_stored(&stored).is_err());
+    }
+
+    #[test]
+    fn each_new_entry_gets_its_own_id_even_for_the_same_source() {
+        let a = PlaylistSourceEntry::new(PlaylistSource::AllShows);
+        let b = PlaylistSourceEntry::new(PlaylistSource::AllShows);
+        assert_ne!(a.id, b.id);
+    }
+
+    #[test]
+    fn entry_ids_survive_storing_and_loading_and_a_reorder() {
+        let mut playlist = sample();
+        let ids: Vec<String> = playlist.sources.iter().map(|e| e.id.clone()).collect();
+        // Moving an entry keeps the entry itself, so the id goes with it.
+        playlist.sources.reverse();
+        let stored = playlist.to_stored().expect("rules should serialize");
+        let loaded = Playlist::from_stored(&stored).expect("rules should parse");
+        let loaded_ids: Vec<&str> = loaded.sources.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(
+            loaded_ids,
+            [ids[2].as_str(), ids[1].as_str(), ids[0].as_str()]
+        );
     }
 }

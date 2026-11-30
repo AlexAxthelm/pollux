@@ -10,14 +10,25 @@ private func makeManager() throws -> DatabaseManager {
     return try DatabaseManager(path: path)
 }
 
+/// An entry whose id is derived from its position in a playlist, so tests can compare whole
+/// playlists. Real ids are minted by the core.
+private func entries(_ playlistId: String, _ sources: [PlaylistSource]) -> [PlaylistSourceEntry] {
+    sources.enumerated().map { PlaylistSourceEntry(id: "\(playlistId)-\($0.offset)", source: $0.element) }
+}
+
 private func playlist(
     _ id: String,
     name: String = "Mix",
     sources: [PlaylistSource] = [],
     rules: [String] = [],
 ) -> StoredPlaylist {
-    StoredPlaylist(id: id, name: name, sources: sources, rules: rules)
+    StoredPlaylist(id: id, name: name, sources: entries(id, sources), rules: rules)
 }
+
+/// "p" after its first source was removed: the remaining entry keeps the id it was saved with.
+private let pWithOnlyAllShows = StoredPlaylist(
+    id: "p", name: "Mix", sources: [PlaylistSourceEntry(id: "p-1", source: .allShows)], rules: [],
+)
 
 private func loaded(_ db: DatabaseManager) async throws -> [StoredPlaylist] {
     guard case let .playlists(all) = try await db.execute(.loadAllPlaylists) else {
@@ -64,7 +75,7 @@ struct PlaylistStorageTests {
             try db.execute(sql: "INSERT INTO settings VALUES ('playlist', 'q', '{}')")
         }
         try await db.execute(.deletePlaylist(id: "q"))
-        #expect(try await loaded(db) == [playlist("p", sources: [.allShows])])
+        #expect(try await loaded(db) == [pWithOnlyAllShows])
         guard case let .allSettings(settings) = try await db.execute(.loadAllSettings) else {
             Issue.record("Expected .allSettings")
             return
@@ -82,19 +93,39 @@ struct PlaylistStorageTests {
         try await db.execute(.upsertSubscription(sub))
         try await db.execute(.savePlaylist(playlist("p", sources: [.subscription(id: "a"), .allShows])))
         try await db.execute(.deleteSubscription(id: "a"))
-        #expect(try await loaded(db) == [playlist("p", sources: [.allShows])])
+        #expect(try await loaded(db) == [pWithOnlyAllShows])
     }
 
     @Test func `a source of an unknown kind is kept but not returned`() async throws {
         let db = try makeManager()
         try await db.execute(.savePlaylist(playlist("p", sources: [.allShows])))
         try await db.db.write { db in
-            try db.execute(sql: "INSERT INTO playlist_sources VALUES ('p', 5, 'tag', 'x')")
+            try db.execute(sql: "INSERT INTO playlist_sources VALUES ('p-future', 'p', 5, 'tag', 'x')")
         }
         #expect(try await loaded(db) == [playlist("p", sources: [.allShows])])
         let count = try await db.db.read { db in
             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM playlist_sources") ?? 0
         }
         #expect(count == 2)
+    }
+
+    @Test func `an entry keeps its id when the playlist is reordered and saved`() async throws {
+        let db = try makeManager()
+        let first = PlaylistSourceEntry(id: "e1", source: .allShows)
+        let second = PlaylistSourceEntry(id: "e2", source: .subscription(id: "a"))
+        try await db.execute(.savePlaylist(StoredPlaylist(id: "p", name: "Mix", sources: [first, second], rules: [])))
+        // Reordered: the same entries, swapped.
+        try await db.execute(.savePlaylist(StoredPlaylist(id: "p", name: "Mix", sources: [second, first], rules: [])))
+        #expect(try await loaded(db).first?.sources.map(\.id) == ["e2", "e1"])
+    }
+
+    @Test func `removing a source and adding it again is a new entry`() async throws {
+        let db = try makeManager()
+        let original = PlaylistSourceEntry(id: "e1", source: .allShows)
+        try await db.execute(.savePlaylist(StoredPlaylist(id: "p", name: "Mix", sources: [original], rules: [])))
+        try await db.execute(.savePlaylist(StoredPlaylist(id: "p", name: "Mix", sources: [], rules: [])))
+        let again = PlaylistSourceEntry(id: "e2", source: .allShows)
+        try await db.execute(.savePlaylist(StoredPlaylist(id: "p", name: "Mix", sources: [again], rules: [])))
+        #expect(try await loaded(db).first?.sources.map(\.id) == ["e2"])
     }
 }

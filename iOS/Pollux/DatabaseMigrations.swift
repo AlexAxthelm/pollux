@@ -98,12 +98,15 @@ extension DatabaseManager {
             t.column("name", .text).notNull()
         }
         try db.create(table: "playlist_sources") { t in
+            // The entry's own id, minted by the core and kept when the playlist is saved
+            // again, so that reordering keeps it. A playback route names this (ADR-0044).
+            t.column("id", .text).primaryKey()
             t.column("playlist_id", .text).notNull()
                 .references("playlists", column: "id", onDelete: .cascade)
             t.column("position", .integer).notNull()
             t.column("kind", .text).notNull()
             t.column("source_id", .text).notNull()
-            t.primaryKey(["playlist_id", "position"])
+            t.uniqueKey(["playlist_id", "position"])
         }
         try db.create(table: "playlist_rules") { t in
             t.column("playlist_id", .text).notNull()
