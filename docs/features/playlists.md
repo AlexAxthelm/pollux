@@ -72,7 +72,7 @@ The slice is which parts get built first. The milestone is the one in [[ROADMAP]
 - **Playback:** the playlist is the active context, with automatic advance on the re-resolved list, and a playing episode that leaves the list for any reason lets it finish ([[ADR-0049 Playback moves on to whatever follows the finished episode in the re-resolved playlist]]). This replaces [[ADR-0006 No auto-advance until playlists exist]]. The play context carries a `Playlist` source and a route.
 - **Convenience playlists:** All Subscriptions, In progress.
 - **Editor:** name, Save, Back with an unsaved-changes warning, Sources, Rules, Settings, a preview that matches the playlist view, and the empty state. Delete a playlist.
-- **Playlist views:** full and compact ([[playlists-ui]]). Deleting the playlist that is playing lets its current episode finish, then playback ends ([[ADR-0049 Playback moves on to whatever follows the finished episode in the re-resolved playlist]]).
+- **Playlist views:** full and compact ([[playlists-ui]]). Deleting the playlist that is playing lets its current episode finish, then playback ends ([[playlists-playback]]).
 
 **Out (later)**
 
