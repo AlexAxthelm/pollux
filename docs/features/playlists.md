@@ -57,9 +57,6 @@ building composite listening queues. See [[playlists-archive]].
 
 See [[playlists-circular-dependencies]].
 
-A playlist already on the resolution path is left out ([[ADR-0048 Resolution leaves out a playlist already on the path, and the editor asks before a loop is made]]), and a bound on the work a
-resolution does stops a runaway ([[ADR-0053 Resolution is bounded by the work it does, and playlists have no episode limit]]).
-
 ## MVP slice
 
 The slice is which parts get built first. The milestone is the one in [[ROADMAP]]: create a playlist with rules, play from it, and have it behave as the active playlist.
@@ -68,7 +65,7 @@ The slice is which parts get built first. The milestone is the one in [[ROADMAP]
 
 - **Sources:** subscriptions and other playlists. The **All shows** source is in, because the All Subscriptions convenience playlist is one; its entry in the editor's picker can follow.
 - **Rules:** one stack with include/exclude, drag to reorder and remove, a result count under each rule and a line of helper text on the tie-break order ([[ADR-0047 A playlist's rules are one ordered stack of operations on the list]]). Filters: "First N episodes", "N per source", "Playback status", Deduplicate (on by default, at most one), Title. Sorts: by age, by source. No sorts means source order.
-- **Resolution:** a bound on the work a resolution does ([[ADR-0053 Resolution is bounded by the work it does, and playlists have no episode limit]]), and a playlist already on the path is omitted from resolution ([[ADR-0048 Resolution leaves out a playlist already on the path, and the editor asks before a loop is made]]), since both are needed for resolution to end.
+- **Resolution:** loops end by leaving out a playlist already on the path, and a bound on the work stops a runaway ([[playlists-circular-dependencies]]).
 - **Playback:** the playlist is the active context, with automatic advance on the re-resolved list, and a playing episode that leaves the list for any reason lets it finish ([[ADR-0049 Playback moves on to whatever follows the finished episode in the re-resolved playlist]]). This replaces [[ADR-0006 No auto-advance until playlists exist]]. The play context carries a `Playlist` source and a route.
 - **Convenience playlists:** All Subscriptions, In progress.
 - **Editor:** name, Save, Back with an unsaved-changes warning, Sources, Rules, Settings, a preview that matches the playlist view, and the empty state. Delete a playlist.

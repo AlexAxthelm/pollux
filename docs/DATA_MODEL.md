@@ -130,7 +130,7 @@ One row of a playlist's rule stack ([[ADR-0047 A playlist's rules are one ordere
 - `parameters`: the rule's own values, stored as JSON. The shape depends on the type and is checked in code, as with the settings objects below. In Rust the rule is an enum with a variant per type.
 - `polarity` (include or exclude): filters only, except Deduplicate, which is on or off ([[ADR-0043 Every filter can include or exclude]]).
 - `direction` (asc or desc): sorts that have one.
-- `position`: its place in the stack. Rules are applied top to bottom, each to the result of the ones above, so the last sort applied is the main order.
+- `position`: its place in the stack; how the rules combine is in [[ADR-0047 A playlist's rules are one ordered stack of operations on the list]].
 
 A playlist has at most one Deduplicate and at most one Manual ordering (which exists while the playlist has pins, PlaylistPin above). The Sources section is a different ordered list: PlaylistSource keeps its own order, which the "by source" sort and Deduplicate's "first" read.
 

@@ -111,8 +111,8 @@ The core differentiator.
   feed selector
 - **Convenience playlists**: All Subscriptions, In progress (Downloaded/Available later, see
   [[playlists-convenience]])
-- **Playlist limits**: leaving out a playlist already on the path ends loops, and a bound on the work a resolution does stops a runaway (see
-  [[ADR-0053 Resolution is bounded by the work it does, and playlists have no episode limit]])
+- **Playlist limits**: loops end by leaving out a playlist already on the path, and a bound on the work stops a runaway (see
+  [[playlists-circular-dependencies]])
 
 Milestone: can create a playlist with rules, play from it, and have it behave
 as the active playlist.

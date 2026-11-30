@@ -79,7 +79,7 @@ and Deduplicate's "first" use ([[playlists-rules]]).
 
 - **Playlists and shows:** added with **+ Playlist** and **+ Show**, each opening a multi-select
   picker (the Feed Selector below). The shows picker has an **All shows** item at the top, one source that follows the library
-  ([[ADR-0050 A playlist with no sources is empty]]). A playlist with no sources is empty. If an added playlist already includes this one, the editor asks (later)
+  ([[ADR-0050 A playlist with no sources is empty]]). If an added playlist already includes this one, the editor asks (later)
   first ([[US-0244 Be asked before making a playlist loop]]).
 - **Hand-picked episodes:** shown as one row ("12 other episodes") that is ordered among the other
   sources like any of them, with a hint that it can be tapped to edit. **+ Episode** (later) and the
@@ -92,12 +92,12 @@ One list of operations on the playlist, applied top to bottom: Deduplicate, filt
 order ([[ADR-0047 A playlist's rules are one ordered stack of operations on the list]]). Each
 row has a drag handle and a remove button. **+ Filter** and **+ Sort** add a row at the bottom.
 
-- **Deduplicate:** present and on for a new playlist, at the top. It takes no criteria. There is at most one: **+ Filter** does not offer it while it is in the stack, and adding it back after removal puts it at the top.
+- **Deduplicate:** present and on for a new playlist, at the top; it takes no criteria ([[playlists-rules]]). There is at most one: **+ Filter** does not offer it while it is in the stack.
 - **Filters:** `include` or `exclude`, a criterion and a value ([[ADR-0043 Every filter can include or exclude]]).
   Example rows: `include · playback status · not played`, `exclude · duration · > 2:00:00`,
   `include · "first N episodes" · 20`.
 - **Sorts:** a direction, a key and, for some keys, parameters. Each sort orders the list as it stands at
-  that point, so the last sort is the main order and the ones above it break ties.
+  that point ([[ADR-0047 A playlist's rules are one ordered stack of operations on the list]]).
 - **Manual ordering:** a sort row that appears by itself once the user has pinned episodes (see the
   preview). It can be moved like the others, and removed once nothing is pinned. When a sort is below it, the row says so ("Sorts below this will reorder pinned episodes"), and when First N episodes is below it, that pins apply before the cut. Fixed at the bottom is the fallback if this confuses ([[ADR-0051 Pinned episodes are a per-playlist list that the Manual ordering sort uses]]).
 

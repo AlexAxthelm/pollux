@@ -29,28 +29,11 @@ How a playlist plays, and how one becomes the active playlist. The data model is
   than once, each time with its own settings route ([[ADR-0044 An episode's settings come from the context it is played from]])
 - A playlist with no rules applied includes all episodes from its sources
 
-**Playlist persistence:** The active playlist persists through fully closing the
-app and reappears on next open. The active playlist becomes inactive when playback ends, as
-[[ADR-0049 Playback moves on to whatever follows the finished episode in the re-resolved playlist]] describes (nothing follows, the playing episode left the list, or the playlist was deleted).
+**Playlist persistence:** the active playlist persists through fully closing the app, and becomes inactive when playback ends ([[ADR-0029 The active playlist is set by where playback started]]).
 
 ## Active playlist
 
-There is one active playlist at a time. Activating a new playlist evicts the
-previous one.
-
-The active context is determined by **where in the UI the user initiated
-playback**, not by which playlists happen to contain that episode:
-- Playing from a playlist view → that playlist becomes active
-- Playing from a subscription view → that subscription (implicit playlist) becomes active
-- Pressing play on a row in the library → that row's playlist or show becomes active. All subscriptions
-  is a playlist like any other, so there is no separate "play from the library" ([[playlists-convenience]])
-
-**Activating a playlist:**
-- Pressing play on an episode within a playlist view sets that playlist as active
-  and begins playback at that episode
-- Pressing play on a playlist or show row in the library resumes from the current position
-  if already active, or activates it and begins at the first episode of its list if not
-  (played or not; "From the top" only applies to advancing). **Known gap, first version:** pressing play on a row that is not active always starts at the first episode of its list, so a half-played episode in the middle is not picked up. A "continue where I was" behavior for each playlist or show is a follow-up ([[US-0258 Pick up each playlist where I left it]]).
+There is one active playlist at a time, set by where in the UI playback started: a playlist page, a show page, or a row in the library. The activation rules, and the first-version gap that pressing play on an inactive row always starts at the first episode, are in [[ADR-0029 The active playlist is set by where playback started]].
 
 **Episode ordering note:** The playlist's list is not dragged into order; episodes are pinned instead, and pinned episodes can be dragged within their group (later). Pinning an episode to the top
 or end adds a "Manual ordering" sort to the rules (not MVP;

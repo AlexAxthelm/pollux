@@ -90,8 +90,6 @@ Rules are stacked and applied in order. Filters only intersect: each narrows wha
 
 Filters, sorts and Deduplicate share one stack and can be interleaved ([[ADR-0047 A playlist's rules are one ordered stack of operations on the list]]). Each rule is applied to the result of the ones above it. For example, `sort: newest first`, `filter: first N episodes`, `sort: oldest first` gives the N most recent episodes, oldest first.
 
-A playlist with no sources is empty ([[ADR-0050 A playlist with no sources is empty]]).
-
 A rule acts on the combined list of the playlist's sources.
 
 ## Notes
