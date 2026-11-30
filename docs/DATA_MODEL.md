@@ -168,6 +168,8 @@ The following entities are identified but intentionally not defined yet.
 A continuous event log of listening activity: episode, position, device,
 playback speed, wall time. Referenced in [[listening-stats]].
 Required for listening statistics and will interact with sync. Detail deferred.
+Proposed shape and the identity questions to settle before the schema is frozen:
+[[ADR-0054 Listening facts are an append-only log alongside the state tables]] (draft).
 
 ### Bookmark
 
