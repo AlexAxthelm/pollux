@@ -62,7 +62,7 @@ These are the operational rules around the active playlist. The choice of the ne
 ## Future work
 
 - **Resolve early.** The next episode is resolved when the finished one ends ([[ADR-0049 Playback moves on to whatever follows the finished episode in the re-resolved playlist]], [[ADR-0056 A playlist is resolved from a fresh read of the episodes it needs]]). Resolving in the last seconds and keeping the successor would remove the gap between episodes, at the cost of missing an edit made in those seconds. Not built; revisit if the gap is audible.
-- **An index for library rows.** If resolving many playlists for their counts through reads is too slow, a cached slim index is the alternative, with the invalidation cost in ADR-0056.
+- **Library rows.** The rows show their counts as each resolution completes, with no loading screen ([[US-0238 The app opens straight into the library without a loading screen]]), which fits reading for each resolution. Resolving each row with a read of its own would repeat the same shows many times over, so the library should read once for the union of the shows its playlists reach and resolve every row from that one answer. If that is still too slow, a cached slim index is the alternative, with the invalidation cost in ADR-0056.
 
 ## Related
 

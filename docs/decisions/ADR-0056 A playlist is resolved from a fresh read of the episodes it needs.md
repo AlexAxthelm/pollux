@@ -1,6 +1,6 @@
 ---
 type: decision
-status: draft
+status: accepted
 feature:
   - "[[playlists]]"
   - "[[playlists-playback]]"
@@ -12,8 +12,6 @@ related:
   - "[[ADR-0006 No auto-advance until playlists exist]]"
 ---
 # A playlist is resolved from a fresh read of the episodes it needs
-
-*Draft: recorded from the build discussion. Mark it accepted when you agree.*
 
 ## Context
 
