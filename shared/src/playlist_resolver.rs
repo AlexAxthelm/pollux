@@ -6,8 +6,8 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use crate::domain::{
-    AgeEnd, Episode, PlaybackStatus, Playlist, PlaylistRule, PlaylistSource, PlaylistStatus,
-    Polarity, SortDirection,
+    AgeEnd, Episode, PlaybackRoute, PlaybackStatus, Playlist, PlaylistRule, PlaylistSource,
+    PlaylistStatus, Polarity, SortDirection,
 };
 
 /// The most work one resolution may do before it fails, counting every playlist expanded
@@ -45,11 +45,43 @@ pub enum ResolveError {
     NestingTooDeep,
 }
 
+/// One step of an occurrence's route as resolution produces it: borrowed from the library, so
+/// that returning a route for every episode costs no string copies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RouteStepRef<'a> {
+    pub playlist_id: &'a str,
+    pub entry_id: &'a str,
+}
+
+/// An episode at one place in a resolved playlist: the episode and the route it was reached
+/// by, from the playlist that was resolved down to the entry that provided it (ADR-0044).
+/// The same episode can occur more than once (Deduplicate off), each with its own route, and
+/// "which copy" is the episode and its route (ADR-0049). Resolution never produces a queue
+/// step (ADR-0054); queue playback adds it.
+#[derive(Debug, Clone)]
+pub struct Occurrence<'a> {
+    pub episode: &'a Episode,
+    /// Root first: the resolved playlist and its entry, then the playlist that entry
+    /// included and its entry, and so on to the entry that provided the show.
+    pub route: Vec<RouteStepRef<'a>>,
+}
+
+impl Occurrence<'_> {
+    /// The route as an owned value, for storing in a play context.
+    pub fn playback_route(&self) -> PlaybackRoute {
+        PlaybackRoute::from_playlist_steps(
+            self.route
+                .iter()
+                .map(|step| (step.playlist_id.to_string(), step.entry_id.to_string())),
+        )
+    }
+}
+
 /// Resolves `playlist_id` against `library` with the standard work bound.
 pub fn resolve<'a>(
     library: &'a Library,
     playlist_id: &str,
-) -> Result<Vec<&'a Episode>, ResolveError> {
+) -> Result<Vec<Occurrence<'a>>, ResolveError> {
     resolve_with_bound(library, playlist_id, WORK_BOUND)
 }
 
@@ -58,7 +90,7 @@ pub fn resolve_with_bound<'a>(
     library: &'a Library,
     playlist_id: &str,
     bound: usize,
-) -> Result<Vec<&'a Episode>, ResolveError> {
+) -> Result<Vec<Occurrence<'a>>, ResolveError> {
     let playlist = library
         .playlists
         .get(playlist_id)
@@ -70,7 +102,19 @@ pub fn resolve_with_bound<'a>(
         path: Vec::new(),
     };
     let items = walk.playlist(playlist)?;
-    Ok(items.into_iter().map(|item| item.episode).collect())
+    Ok(items
+        .into_iter()
+        .map(|item| {
+            // Routes are built innermost first, since each level adds its step at the end;
+            // flip them once here so they read root first.
+            let mut route = item.route;
+            route.reverse();
+            Occurrence {
+                episode: item.episode,
+                route,
+            }
+        })
+        .collect())
 }
 
 /// Which source an episode came through, as the per-source rules see it: the index in
@@ -82,10 +126,12 @@ struct SourceKey {
     show: usize,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Item<'a> {
     episode: &'a Episode,
     source: SourceKey,
+    /// Innermost step first (see `resolve_with_bound`).
+    route: Vec<RouteStepRef<'a>>,
 }
 
 struct Walk<'a> {
@@ -119,13 +165,21 @@ impl<'a> Walk<'a> {
             // deleted playlist, a playlist cut by the path), so a wide list of empty or
             // skipped sources cannot get around the bound (ADR-0053).
             self.charge(1)?;
+            let step = RouteStepRef {
+                playlist_id: playlist.id.as_str(),
+                entry_id: entry.id.as_str(),
+            };
             match &entry.source {
                 PlaylistSource::Subscription { id } => {
                     let mut episodes = self.show_episodes(id);
                     self.charge(episodes.len())?;
                     sort_natural(&mut episodes);
                     let source = SourceKey { section, show: 0 };
-                    items.extend(episodes.into_iter().map(|episode| Item { episode, source }));
+                    items.extend(episodes.into_iter().map(|episode| Item {
+                        episode,
+                        source,
+                        route: vec![step],
+                    }));
                 }
                 PlaylistSource::Playlist { id } => {
                     // A playlist already on the path contributes nothing; a deleted one
@@ -139,9 +193,14 @@ impl<'a> Walk<'a> {
                     let inner = self.playlist(included)?;
                     self.charge(inner.len())?;
                     let source = SourceKey { section, show: 0 };
-                    items.extend(inner.into_iter().map(|item| Item {
-                        episode: item.episode,
-                        source,
+                    items.extend(inner.into_iter().map(|item| {
+                        let mut route = item.route;
+                        route.push(step);
+                        Item {
+                            episode: item.episode,
+                            source,
+                            route,
+                        }
                     }));
                 }
                 PlaylistSource::AllShows => {
@@ -151,11 +210,11 @@ impl<'a> Walk<'a> {
                         // One per show, as for any other source entry, empty or not.
                         self.charge(1)?;
                         let source = SourceKey { section, show };
-                        merged.extend(
-                            self.show_episodes(id)
-                                .into_iter()
-                                .map(|episode| Item { episode, source }),
-                        );
+                        merged.extend(self.show_episodes(id).into_iter().map(|episode| Item {
+                            episode,
+                            source,
+                            route: vec![step],
+                        }));
                     }
                     self.charge(merged.len())?;
                     // One big show: merged by release date, newest first.
@@ -379,12 +438,34 @@ mod tests {
         }
     }
 
-    fn ids(result: Result<Vec<&Episode>, ResolveError>) -> Vec<String> {
+    fn ids(result: Result<Vec<Occurrence<'_>>, ResolveError>) -> Vec<String> {
         result
             .expect("resolution should succeed")
             .into_iter()
-            .map(|e| e.id.clone())
+            .map(|o| o.episode.id.clone())
             .collect()
+    }
+
+    /// Each occurrence's episode id and its route as `playlist/entry` pairs, root first.
+    fn routes(
+        result: Result<Vec<Occurrence<'_>>, ResolveError>,
+    ) -> Vec<(String, Vec<(String, String)>)> {
+        result
+            .expect("resolution should succeed")
+            .into_iter()
+            .map(|o| {
+                let route = o
+                    .route
+                    .iter()
+                    .map(|s| (s.playlist_id.to_string(), s.entry_id.to_string()))
+                    .collect();
+                (o.episode.id.clone(), route)
+            })
+            .collect()
+    }
+
+    fn pair(playlist: &Playlist, entry: usize) -> (String, String) {
+        (playlist.id.clone(), playlist.sources[entry].id.clone())
     }
 
     /// Show `a` has a1 (oldest) .. a3 (newest); show `b` has b1, b2.
@@ -1049,6 +1130,212 @@ mod tests {
         assert_eq!(
             resolve_with_bound(&lib, "p", 51).err(),
             Some(ResolveError::WorkBoundExceeded)
+        );
+    }
+
+    #[test]
+    fn a_show_source_routes_through_its_entry() {
+        let p = playlist("p", vec![show("a")], vec![]);
+        let step = pair(&p, 0);
+        let lib = library(vec![p], &two_shows());
+        let got = routes(resolve(&lib, "p"));
+        assert_eq!(got.len(), 3);
+        assert!(got.iter().all(|(_, route)| route == &vec![step.clone()]));
+    }
+
+    #[test]
+    fn an_included_playlist_adds_a_step_root_first() {
+        let inner = playlist("inner", vec![show("a")], vec![]);
+        let outer = playlist("outer", vec![show("b"), included("inner")], vec![]);
+        let (outer_b, outer_inner) = (pair(&outer, 0), pair(&outer, 1));
+        let inner_a = pair(&inner, 0);
+        let lib = library(vec![inner, outer], &two_shows());
+        let got = routes(resolve(&lib, "outer"));
+        // b's episodes came straight through outer's first entry; a's through outer's
+        // second entry, which includes inner, whose first entry provides a.
+        assert_eq!(got[0], ("b2".to_string(), vec![outer_b.clone()]));
+        assert_eq!(got[1], ("b1".to_string(), vec![outer_b]));
+        assert_eq!(got[2], ("a3".to_string(), vec![outer_inner, inner_a]));
+    }
+
+    #[test]
+    fn all_shows_routes_through_its_own_entry() {
+        let p = playlist("p", vec![all_shows()], vec![]);
+        let step = pair(&p, 0);
+        let lib = library(vec![p], &two_shows());
+        let got = routes(resolve(&lib, "p"));
+        assert!(got.iter().all(|(_, route)| route == &vec![step.clone()]));
+    }
+
+    #[test]
+    fn the_same_episode_through_two_entries_has_two_routes() {
+        // Deduplicate off: ADR-0044's "show S directly and show S through All shows".
+        let p = playlist("p", vec![show("a"), all_shows()], vec![]);
+        let (direct, via_all) = (pair(&p, 0), pair(&p, 1));
+        let lib = library(vec![p], &two_shows());
+        let got = routes(resolve(&lib, "p"));
+        let a3: Vec<_> = got.iter().filter(|(id, _)| id == "a3").collect();
+        assert_eq!(a3.len(), 2);
+        assert_eq!(a3[0].1, vec![direct]);
+        assert_eq!(a3[1].1, vec![via_all]);
+    }
+
+    #[test]
+    fn deduplicate_keeps_the_route_of_the_first_occurrence() {
+        let p = playlist(
+            "p",
+            vec![show("a"), all_shows()],
+            vec![PlaylistRule::Deduplicate],
+        );
+        let direct = pair(&p, 0);
+        let lib = library(vec![p], &two_shows());
+        let got = routes(resolve(&lib, "p"));
+        let a3: Vec<_> = got.iter().filter(|(id, _)| id == "a3").collect();
+        assert_eq!(a3.len(), 1);
+        assert_eq!(a3[0].1, vec![direct]);
+    }
+
+    #[test]
+    fn routes_follow_their_episodes_through_sorts_and_filters() {
+        let p = playlist(
+            "p",
+            vec![show("b"), show("a")],
+            vec![
+                PlaylistRule::SortByAge {
+                    direction: SortDirection::Asc,
+                },
+                PlaylistRule::FirstN {
+                    count: 2,
+                    polarity: Polarity::Include,
+                },
+            ],
+        );
+        let (from_b, from_a) = (pair(&p, 0), pair(&p, 1));
+        let lib = library(vec![p], &two_shows());
+        // Oldest two: a1 (10) then b1 (15).
+        assert_eq!(
+            routes(resolve(&lib, "p")),
+            [
+                ("a1".to_string(), vec![from_a]),
+                ("b1".to_string(), vec![from_b])
+            ]
+        );
+    }
+
+    #[test]
+    fn a_resolved_route_never_has_a_queue_step_and_converts_to_a_playback_route() {
+        let inner = playlist("inner", vec![show("a")], vec![]);
+        let outer = playlist("outer", vec![included("inner")], vec![]);
+        let lib = library(vec![inner, outer], &two_shows());
+        let resolved = resolve(&lib, "outer").expect("resolution should succeed");
+        let route = resolved[0].playback_route();
+        assert!(!route.is_queued());
+        assert_eq!(route.steps().len(), 2);
+        // Queue playback adds the step later, at the head, leaving the origin as it was.
+        let queued = route.clone().into_queued();
+        assert!(queued.is_queued());
+        assert_eq!(queued.origin(), route.steps());
+    }
+
+    /// Timing for the worst-case library in ADR-0053 (200 shows with 500 episodes each,
+    /// through All shows), and for many overlapping playlists, as the library's rows
+    /// resolve. Not a pass/fail test: run with
+    /// `cargo test -p shared --release -- --ignored --nocapture measure_` and read the
+    /// times. It is here for ADR-0053's performance pass, which sets the work bound.
+    fn big_library(playlists: Vec<Playlist>) -> Library {
+        let shows: Vec<(String, Vec<Episode>)> = (0..200)
+            .map(|s| {
+                let id = format!("show{s:03}");
+                let episodes = (0..500)
+                    .map(|e| episode(&format!("{id}-ep{e:03}"), &id, Some(e * 7 + s)))
+                    .collect();
+                (id, episodes)
+            })
+            .collect();
+        Library {
+            playlists: playlists.into_iter().map(|p| (p.id.clone(), p)).collect(),
+            subscriptions: shows.iter().map(|(id, _)| id.clone()).collect(),
+            episodes: shows.into_iter().collect(),
+        }
+    }
+
+    fn timed<T>(label: &str, runs: u32, mut work: impl FnMut() -> T) {
+        let start = std::time::Instant::now();
+        for _ in 0..runs {
+            std::hint::black_box(work());
+        }
+        let per_run = start.elapsed() / runs;
+        println!("{label}: {per_run:?} per resolution ({runs} runs)");
+    }
+
+    #[test]
+    #[ignore = "measurement, run by hand"]
+    fn measure_all_shows_worst_case() {
+        let lib = big_library(vec![
+            playlist(
+                "newest",
+                vec![all_shows()],
+                vec![
+                    PlaylistRule::Deduplicate,
+                    PlaylistRule::SortByAge {
+                        direction: SortDirection::Desc,
+                    },
+                    PlaylistRule::FirstN {
+                        count: 50,
+                        polarity: Polarity::Include,
+                    },
+                ],
+            ),
+            playlist("everything", vec![all_shows()], vec![]),
+        ]);
+        timed("100,000 episodes, dedupe + sort + first 50", 5, || {
+            resolve(&lib, "newest")
+                .map(|r| r.len())
+                .expect("should resolve")
+        });
+        timed("100,000 episodes, no rules", 5, || {
+            resolve(&lib, "everything")
+                .map(|r| r.len())
+                .expect("should resolve")
+        });
+    }
+
+    #[test]
+    #[ignore = "measurement, run by hand"]
+    fn measure_library_rows_with_nested_playlists() {
+        // Playlists that each include the one before them and then add a show: what the
+        // library's compact rows resolve at once, with real nesting. Ten levels fit in the
+        // placeholder work bound over this library; thirty do not (each level costs about
+        // 200,000 units here), which the last line reports.
+        let mut playlists = vec![playlist("l0", vec![all_shows()], vec![])];
+        for i in 1..30 {
+            playlists.push(playlist(
+                &format!("l{i}"),
+                vec![included(&format!("l{}", i - 1)), show("show000")],
+                vec![PlaylistRule::Deduplicate],
+            ));
+        }
+        let lib = big_library(playlists);
+        timed("the 10 library rows, one after another", 1, || {
+            (0..10)
+                .map(|i| {
+                    resolve(&lib, &format!("l{i}"))
+                        .map(|r| r.len())
+                        .expect("should resolve")
+                })
+                .collect::<Vec<_>>()
+        });
+        timed("the deepest of them (10 levels) alone", 3, || {
+            resolve(&lib, "l9")
+                .map(|r| r.len())
+                .expect("should resolve")
+        });
+        println!(
+            "30 levels over 100,000 episodes against the placeholder bound: {}",
+            match resolve(&lib, "l29") {
+                Ok(r) => format!("resolves, {} episodes", r.len()),
+                Err(e) => format!("fails with {e:?}"),
+            }
         );
     }
 }

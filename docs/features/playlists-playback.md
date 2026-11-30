@@ -44,7 +44,7 @@ changing it or its saved resume anchor. Pending entries retain their origin rout
 when one starts, its playback route gains a Queue step at the head. Settings still
 come from the origin, and the player shows that origin with a queued badge. The
 queue cannot be used as a playlist source. See [[ADR-0046 Queued episodes play before the active playlist resumes]]
-and [[ADR-0054 Queued playback adds a queue step at the head of its route]]. *Not built yet.*
+and [[ADR-0054 Queued playback adds a queue step at the head of its route]]. *Not built yet.* *As built so far:* the route type exists, with a head-only `Queue` step and `is_queued`, `origin`, `into_queued` and `into_origin`, and resolution returns routes without ever producing a Queue step ([[playlists]], "As built"); nothing plays from a queue yet.
 
 ## When playback ends, fails or is restored
 
