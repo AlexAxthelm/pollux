@@ -88,9 +88,12 @@ Standard toggle. Shows pause symbol when playing, play symbol when paused.
 
 ## Source Context
 
-The player displays the active playlist/source context (e.g. "From: Music -
+The player displays the playing episode's origin source (e.g. "From: Music -
 Boppy"). This is tappable and navigates back to the source playlist or
-subscription view.
+subscription view. For queued playback it shows the origin with a queued badge,
+for example "From: Commute · Queued"; the origin may differ from the active
+playlist waiting to resume. Tapping the origin opens that source; Up next opens
+the queue. See [[ADR-0054 Queued playback adds a queue step at the head of its route]]. *Queue playback and its badge are not built yet.*
 
 If the source playlist has been deleted while its episode plays (or after a restart that restores it), the row keeps showing the playlist's name as it was when the episode started, and is not tappable ([[playlists-playback]]). The play context stores that name with the route. With soft-delete, the row would take the user to the deleted playlist ([[US-0256 Restore a deleted playlist from the player]]).
 

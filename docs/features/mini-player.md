@@ -28,7 +28,7 @@ Full-width bar, anchored to the bottom of the screen (above any system nav):
 
 - **Episode art**: small thumbnail
 - **Episode title / Feed title**: truncated as needed
-- **From: source**: display-only, shows active playlist or subscription name
+- **From: source**: display-only, shows the playing episode's origin playlist or subscription name. Queued playback adds a queued indication, as in [[player]], without changing touch targets ([[ADR-0054 Queued playback adds a queue step at the head of its route]]). *Queue playback and its indication are not built yet.*
 - **Play/Pause button**: primary action
 - **Progress strip**: thin strip at the bottom edge, not a touch target —
   visual only
