@@ -43,6 +43,23 @@ pub enum SortDirection {
     Desc,
 }
 
+/// Which end of a source's release dates "N per source" counts from.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgeEnd {
+    Newest,
+    Oldest,
+}
+
+/// The statuses the Playback status filter offers. Not the stored `PlaybackStatus`:
+/// these overlap, because **not played** means not marked played, started or not, and
+/// **in progress** is derived (not played, with the position not at the start).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlaylistStatus {
+    NotPlayed,
+    InProgress,
+    Played,
+}
+
 /// One row of the rule stack. Each rule is applied to the list the rules above it left
 /// (ADR-0047).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -53,6 +70,25 @@ pub enum PlaylistRule {
     /// Include keeps the first `count` episodes of the list as it stands; exclude drops
     /// them.
     FirstN { count: u32, polarity: Polarity },
+    /// Keeps (or with exclude, drops) the `count` newest or oldest episodes of each source
+    /// by release time, undated last. An included playlist is one source; All shows is
+    /// one source per show (ADR-0050). The list keeps its order.
+    NPerSource {
+        count: u32,
+        direction: AgeEnd,
+        polarity: Polarity,
+    },
+    /// Matches episodes whose status is any of `statuses`.
+    PlaybackStatus {
+        statuses: Vec<PlaylistStatus>,
+        polarity: Polarity,
+    },
+    /// Matches episodes whose title contains `text`.
+    Title {
+        text: String,
+        case_sensitive: bool,
+        polarity: Polarity,
+    },
     /// Chronological (`Asc`) or reverse (`Desc`) by release time. Undated episodes sort
     /// last in both directions.
     SortByAge { direction: SortDirection },

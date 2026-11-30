@@ -5,7 +5,10 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
-use crate::domain::{Episode, Playlist, PlaylistRule, PlaylistSource, Polarity, SortDirection};
+use crate::domain::{
+    AgeEnd, Episode, PlaybackStatus, Playlist, PlaylistRule, PlaylistSource, PlaylistStatus,
+    Polarity, SortDirection,
+};
 
 /// The most work one resolution may do before it fails, counting every playlist expanded
 /// and every episode handled, nested work included (ADR-0053).
@@ -64,7 +67,7 @@ pub fn resolve_with_bound<'a>(
 /// Which source an episode came through, as the per-source rules see it: the index in
 /// the Sources section, and the show's place in the library for All shows (0 otherwise).
 /// An included playlist is one source, so its episodes all carry its index.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct SourceKey {
     section: usize,
     show: usize,
@@ -203,12 +206,92 @@ fn apply_rule(rule: &PlaylistRule, items: &mut Vec<Item<'_>>) {
                 }
             }
         }
+        PlaylistRule::NPerSource {
+            count,
+            direction,
+            polarity,
+        } => {
+            let count = usize::try_from(*count).unwrap_or(usize::MAX);
+            let direction = match direction {
+                AgeEnd::Newest => SortDirection::Desc,
+                AgeEnd::Oldest => SortDirection::Asc,
+            };
+            // Rank each source's episodes by age (ties by id, as in a show's own order),
+            // then keep or drop by rank without moving anything.
+            let mut by_source: HashMap<SourceKey, Vec<usize>> = HashMap::new();
+            for (index, item) in items.iter().enumerate() {
+                by_source.entry(item.source).or_default().push(index);
+            }
+            let mut in_top = vec![false; items.len()];
+            for indexes in by_source.values_mut() {
+                indexes.sort_by(|&a, &b| {
+                    by_age(items[a].episode, items[b].episode, direction)
+                        .then_with(|| items[a].episode.id.cmp(&items[b].episode.id))
+                });
+                for &index in indexes.iter().take(count) {
+                    in_top[index] = true;
+                }
+            }
+            retain_by(items, *polarity, |index, _| in_top[index]);
+        }
+        PlaylistRule::PlaybackStatus { statuses, polarity } => {
+            retain_by(items, *polarity, |_, item| {
+                statuses
+                    .iter()
+                    .any(|status| matches_status(item.episode, *status))
+            });
+        }
+        PlaylistRule::Title {
+            text,
+            case_sensitive,
+            polarity,
+        } => {
+            let needle = if *case_sensitive {
+                text.clone()
+            } else {
+                text.to_lowercase()
+            };
+            retain_by(items, *polarity, |_, item| {
+                if *case_sensitive {
+                    item.episode.title.contains(&needle)
+                } else {
+                    item.episode.title.to_lowercase().contains(&needle)
+                }
+            });
+        }
         // A stable sort: ties keep the order the rules above left, so a later sort is the
         // primary order and an earlier one only breaks ties (ADR-0047).
         PlaylistRule::SortByAge { direction } => {
             items.sort_by(|a, b| by_age(a.episode, b.episode, *direction));
         }
         PlaylistRule::SortBySource => items.sort_by_key(|item| item.source),
+    }
+}
+
+/// Keeps the items `matches` says yes to (include) or no to (exclude), in order.
+fn retain_by(
+    items: &mut Vec<Item<'_>>,
+    polarity: Polarity,
+    matches: impl Fn(usize, &Item<'_>) -> bool,
+) {
+    let mut index = 0;
+    items.retain(|item| {
+        let keep = matches(index, item) == (polarity == Polarity::Include);
+        index += 1;
+        keep
+    });
+}
+
+/// `Played` is the stored mark. `InProgress` is derived: not played, position not at the
+/// start. `NotPlayed` is anything not marked played, started or not.
+fn matches_status(episode: &Episode, status: PlaylistStatus) -> bool {
+    let played = episode.playback_status == PlaybackStatus::Played;
+    match status {
+        PlaylistStatus::Played => played,
+        PlaylistStatus::NotPlayed => !played,
+        PlaylistStatus::InProgress => {
+            !played && episode.playback_position_secs.is_some_and(|secs| secs > 0)
+        }
     }
 }
 
@@ -608,5 +691,208 @@ mod tests {
             Some(ResolveError::WorkBoundExceeded)
         );
         assert!(resolve(&lib, "p0").is_ok());
+    }
+
+    fn one_rule(source: Vec<PlaylistSource>, rule: PlaylistRule) -> Library {
+        library(vec![playlist("p", source, vec![rule])], &two_shows())
+    }
+
+    #[test]
+    fn n_per_source_keeps_the_newest_of_each_show_in_list_order() {
+        let lib = one_rule(
+            vec![show("a"), show("b")],
+            PlaylistRule::NPerSource {
+                count: 1,
+                direction: AgeEnd::Newest,
+                polarity: Polarity::Include,
+            },
+        );
+        assert_eq!(ids(resolve(&lib, "p")), ["a3", "b2"]);
+    }
+
+    #[test]
+    fn n_per_source_oldest_and_exclude() {
+        let rule = |polarity| PlaylistRule::NPerSource {
+            count: 2,
+            direction: AgeEnd::Oldest,
+            polarity,
+        };
+        let lib = one_rule(vec![show("a"), show("b")], rule(Polarity::Include));
+        assert_eq!(ids(resolve(&lib, "p")), ["a2", "a1", "b2", "b1"]);
+        let lib = one_rule(vec![show("a"), show("b")], rule(Polarity::Exclude));
+        assert_eq!(ids(resolve(&lib, "p")), ["a3"]);
+    }
+
+    #[test]
+    fn n_per_source_counts_all_shows_as_one_source_per_show() {
+        // ADR-0050: one episode from each show.
+        let lib = one_rule(
+            vec![PlaylistSource::AllShows],
+            PlaylistRule::NPerSource {
+                count: 1,
+                direction: AgeEnd::Newest,
+                polarity: Polarity::Include,
+            },
+        );
+        assert_eq!(ids(resolve(&lib, "p")), ["a3", "b2"]);
+    }
+
+    #[test]
+    fn n_per_source_counts_an_included_playlist_as_one_source() {
+        let lib = library(
+            vec![
+                playlist("all", vec![PlaylistSource::AllShows], vec![]),
+                playlist(
+                    "p",
+                    vec![included("all")],
+                    vec![PlaylistRule::NPerSource {
+                        count: 1,
+                        direction: AgeEnd::Newest,
+                        polarity: Polarity::Include,
+                    }],
+                ),
+            ],
+            &two_shows(),
+        );
+        // One episode from the whole included list.
+        assert_eq!(ids(resolve(&lib, "p")), ["a3"]);
+    }
+
+    #[test]
+    fn n_per_source_puts_undated_episodes_last_either_way() {
+        let shows = vec![(
+            "a",
+            vec![episode("u1", "a", None), episode("d1", "a", Some(10))],
+        )];
+        for (direction, expected) in [(AgeEnd::Newest, "d1"), (AgeEnd::Oldest, "d1")] {
+            let lib = library(
+                vec![playlist(
+                    "p",
+                    vec![show("a")],
+                    vec![PlaylistRule::NPerSource {
+                        count: 1,
+                        direction,
+                        polarity: Polarity::Include,
+                    }],
+                )],
+                &shows,
+            );
+            assert_eq!(ids(resolve(&lib, "p")), [expected]);
+        }
+    }
+
+    fn status_library(statuses: Vec<PlaylistStatus>, polarity: Polarity) -> Library {
+        let mut fresh = episode("fresh", "a", Some(4));
+        fresh.playback_status = PlaybackStatus::Unplayed;
+        let mut started = episode("started", "a", Some(3));
+        started.playback_status = PlaybackStatus::InProgress;
+        started.playback_position_secs = Some(90);
+        // Played first, then rewound to the start: stored in progress at position 0.
+        let mut rewound = episode("rewound", "a", Some(2));
+        rewound.playback_status = PlaybackStatus::InProgress;
+        rewound.playback_position_secs = Some(0);
+        let mut done = episode("done", "a", Some(1));
+        done.playback_status = PlaybackStatus::Played;
+        done.playback_position_secs = Some(500);
+        library(
+            vec![playlist(
+                "p",
+                vec![show("a")],
+                vec![PlaylistRule::PlaybackStatus { statuses, polarity }],
+            )],
+            &[("a", vec![fresh, started, rewound, done])],
+        )
+    }
+
+    #[test]
+    fn not_played_includes_episodes_that_are_started() {
+        let lib = status_library(vec![PlaylistStatus::NotPlayed], Polarity::Include);
+        assert_eq!(ids(resolve(&lib, "p")), ["fresh", "started", "rewound"]);
+    }
+
+    #[test]
+    fn in_progress_is_derived_from_the_position() {
+        let lib = status_library(vec![PlaylistStatus::InProgress], Polarity::Include);
+        assert_eq!(ids(resolve(&lib, "p")), ["started"]);
+    }
+
+    #[test]
+    fn status_is_multi_select_and_can_exclude() {
+        let lib = status_library(
+            vec![PlaylistStatus::InProgress, PlaylistStatus::Played],
+            Polarity::Include,
+        );
+        assert_eq!(ids(resolve(&lib, "p")), ["started", "done"]);
+        let lib = status_library(vec![PlaylistStatus::Played], Polarity::Exclude);
+        assert_eq!(ids(resolve(&lib, "p")), ["fresh", "started", "rewound"]);
+    }
+
+    fn titled(id: &str, title: &str, date: i64) -> Episode {
+        let mut e = episode(id, "a", Some(date));
+        e.title = title.to_string();
+        e
+    }
+
+    fn title_library(case_sensitive: bool, polarity: Polarity) -> Library {
+        library(
+            vec![playlist(
+                "p",
+                vec![show("a")],
+                vec![PlaylistRule::Title {
+                    text: "News".to_string(),
+                    case_sensitive,
+                    polarity,
+                }],
+            )],
+            &[(
+                "a",
+                vec![
+                    titled("t1", "Weekly News", 3),
+                    titled("t2", "weekly news", 2),
+                    titled("t3", "Interview", 1),
+                ],
+            )],
+        )
+    }
+
+    #[test]
+    fn title_matches_a_substring_ignoring_case_by_default() {
+        let lib = title_library(false, Polarity::Include);
+        assert_eq!(ids(resolve(&lib, "p")), ["t1", "t2"]);
+    }
+
+    #[test]
+    fn title_can_be_case_sensitive_or_exclude() {
+        let lib = title_library(true, Polarity::Include);
+        assert_eq!(ids(resolve(&lib, "p")), ["t1"]);
+        let lib = title_library(false, Polarity::Exclude);
+        assert_eq!(ids(resolve(&lib, "p")), ["t3"]);
+    }
+
+    #[test]
+    fn rolling_window_example_from_the_rules_note() {
+        // Not played, oldest first, First N. Library A..E, A playing (stored as started).
+        let mut eps: Vec<Episode> = ["A", "B", "C", "D", "E"]
+            .iter()
+            .zip(1..)
+            .map(|(id, date)| episode(id, "a", Some(date)))
+            .collect();
+        eps[0].playback_status = PlaybackStatus::InProgress;
+        eps[0].playback_position_secs = Some(10);
+        let rules = vec![
+            PlaylistRule::PlaybackStatus {
+                statuses: vec![PlaylistStatus::NotPlayed],
+                polarity: Polarity::Include,
+            },
+            PlaylistRule::SortByAge {
+                direction: SortDirection::Asc,
+            },
+            PlaylistRule::FirstN {
+                count: 2,
+                polarity: Polarity::Include,
+            },
+        ];
+        let lib = library(vec![playlist("p", vec![show("a")], rules)], &[("a", eps)]);
+        assert_eq!(ids(resolve(&lib, "p")), ["A", "B"]);
     }
 }
