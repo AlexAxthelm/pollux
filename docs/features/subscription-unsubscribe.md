@@ -45,6 +45,8 @@ attempts). The player should stop and clear when its episode's subscription is r
 
 ## Effect on settings
 
+*With soft unsubscribe* ([[subscription-soft-delete]]) the settings are kept until the hard delete, not removed with the unsubscribe; the paragraphs below describe the plain unsubscribe.
+
 A subscription has its own saved settings ([[settings-cascade]], [[ADR-0045 Settings are saved as one JSON document per level]]).
 *As built:* the shell removes them in the same transaction as the subscription (`DeleteSubscription`).
 *When unsubscribe is built:* the core also keeps each subscription's settings in memory

@@ -7,6 +7,8 @@ related: []
 ---
 # An episode is marked removed only after 48 hours of continuous absence
 
+**Amended by [[ADR-0058 An episode that has left its feed is marked removed separately from its download state]] (draft):** removal becomes its own field, so a downloaded episode can be marked removed, and a reappearing episode keeps its download state. The original decision is preserved below; its other rules remain in force.
+
 ## Context
 
 A truncated or stale feed response (a CDN glitch, a feed briefly serving only its newest items) could mark most of a feed removed, and removed episodes cannot be downloaded until they reappear.

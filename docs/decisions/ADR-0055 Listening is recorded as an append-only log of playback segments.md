@@ -5,7 +5,7 @@ feature:
   - "[[listening-stats]]"
   - "[[sync-playback]]"
 related:
-  - "[[ADR-0057 Each device keeps its own playhead and reads the others from the segment log, and played is shared]]"
+  - "[[ADR-0057 Each device writes its own playheads and reads the others' as state]]"
   - "[[ADR-0056 Logged and synced data is keyed by identities that agree across devices]]"
   - "[[ADR-0040 The database schema is a single baseline until the first release]]"
   - "[[ADR-0002 Played is decided when the listener leaves an episode]]"
@@ -36,7 +36,7 @@ Two reviews of the first draft of this note (and the discussion before them) nar
 
 *Proposed, not decided.* Keep the state tables as the authoritative model for the library. Add one append-only table of **playback segments** in the same SQLite file, for listening statistics.
 
-**State stays state, for this device.** Playback position, playback status and flags stay on the episode row and are this device's own; the log is never read to resume an episode here or to decide what is played. Played is shared across devices as state, with a timestamp ([[ADR-0057 Each device keeps its own playhead and reads the others from the segment log, and played is shared]]). The one thing read from the log is **other devices' playheads**, so pausing or erasing the log does affect them, and that is accepted.
+**State stays state.** Playback position, playback status and flags stay on the episode row. The log is never read to resume an episode, to decide what is played, or to show another device's playhead. Playheads and shared marks are state of their own ([[ADR-0057 Each device writes its own playheads and reads the others' as state]], [[ADR-0059 Played and starred are shared state on the episode row, with placeholders for episodes not yet seen]]). The log is for statistics.
 
 **A segment is one continuous stretch of listening to one episode.** It closes, and a new one opens if playback continues, when:
 
@@ -70,7 +70,7 @@ A resume rewind ([[ADR-0005 Position persistence cadence and resume rewind]]) is
 
 **Seeks while paused** make no segment, so a count of seeks from the log misses them. That is accepted for [[US-0264 See counts of my listening actions]].
 
-**Pause, export and erase** ([[US-0266 Pause or erase my listening history]]). "Listening history" means the playback segments and nothing else. Pausing stops new segments from being written. Erasing deletes the local rows. How an erase reaches other devices, and stops them from uploading old rows again, is a sync question, handled by the tombstone rule in [[ADR-0056 Logged and synced data is keyed by identities that agree across devices]].
+**Pause, export and erase** ([[US-0266 Pause or erase my listening history]]) are deferred. Nothing in the baseline is needed for them, and because the log feeds statistics only, adding them later touches nothing the app relies on. When they are built, "listening history" means the playback segments and nothing else, and an erase leaves a marker so an offline device cannot upload old rows again.
 
 **Not in this decision.**
 
@@ -82,6 +82,6 @@ A resume rewind ([[ADR-0005 Position persistence cadence and resume rewind]]) is
 
 - Statistics for time per show, per device, speed and counts of pauses, skips and seeks come from the log ([[US-0261 See time listened per show in episode time and wall time]] to [[US-0265 See a year in review]]).
 - The write on the playback path is one extra column group on a row that is already written every 10s at most, and one insert when a segment closes. Measure it before building.
-- The log grows without bound, mostly by segments. Rolling old segments into per-day or per-show totals can be added later; the totals would need the same erase rule.
+- The log grows without bound, mostly by segments. Rolling old segments into per-day or per-show totals can be added later.
 - The log is the most personal data the app stores. Decide where it may sync before it does.
 - The log tables and the `play_context` columns are an ordinary additive migration, so they do not have to exist in the frozen 1.0 baseline.

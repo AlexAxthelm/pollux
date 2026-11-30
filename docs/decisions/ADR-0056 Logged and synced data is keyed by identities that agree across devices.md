@@ -33,7 +33,7 @@ What the schema already has: `subscriptions.feed_url` is unique, and an episode 
 
 **Row ids and time.** A log row has a time-sortable unique id (UUIDv7 or ULID), so a row that arrives twice is stored once. Times are UTC, with the offset recorded where days matter. Device clocks are not trusted to agree: ids give an approximate order, and the row's own start and end times are what statistics use.
 
-**Deletes.** Anything that syncs and can be deleted (an unsubscribe, a deleted playlist) leaves a tombstone: what was deleted, when, and by which device. Erasing listening history leaves an "erased before T" marker rather than one tombstone per row, so a device that was offline cannot upload the old rows again.
+**Deletes.** Anything that syncs and can be deleted (an unsubscribe, a deleted playlist) leaves a tombstone: what was deleted, when, and by which device. For a subscription the soft-delete time is the tombstone ([[subscription-soft-delete]]). Erasing listening history is deferred; when it is built it will need its own marker.
 
 ## Consequences
 

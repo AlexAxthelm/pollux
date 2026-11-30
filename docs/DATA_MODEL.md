@@ -82,9 +82,13 @@ need care:
   present, so only absent episodes keep it. An episode is flagged once its clock
   is at least `removalGraceSeconds` (48 hours) old.
 
-#### Played is shared, position is not
+#### Played and starred are shared, position is not
 
-*Proposed* ([[ADR-0057 Each device keeps its own playhead and reads the others from the segment log, and played is shared]]): whether an episode is played is shared across devices, so it carries a `played_changed_at` time for merging, and `playback_status` stays as the local view. The position (`playback_position_secs`) is this device's own. *Not built yet.*
+*Proposed* ([[ADR-0059 Played and starred are shared state on the episode row, with placeholders for episodes not yet seen]]): played and starred are shared across devices, each with a changed-at time on the row so two devices can be merged. The position (`playback_position_secs`) and download state are this device's own. *Not built yet.*
+
+#### Removed from the feed
+
+*Proposed* ([[ADR-0058 An episode that has left its feed is marked removed separately from its download state]]): removal is its own `removed_from_feed_at` time, not a download state, so a downloaded episode can be marked removed and kept as an archive copy. *Not built yet.*
 
 #### Schema baseline
 
@@ -186,6 +190,13 @@ episode. The segment in progress is kept in `play_context` and moved into the lo
 when it closes. Shape and rules: [[ADR-0055 Listening is recorded as an append-only log of playback segments]]
 (draft); the keys it uses: [[ADR-0056 Logged and synced data is keyed by identities that agree across devices]]
 (draft). *Not built yet.*
+
+### DevicePlayhead
+
+A device's position in one episode: the device id, the episode's keys, position,
+duration, titles as they were and when it was written. Each device writes only its
+own rows and reads the others'. Used for "Resume from [device]"
+([[ADR-0057 Each device writes its own playheads and reads the others' as state]]). *Not built yet.*
 
 ### Bookmark
 

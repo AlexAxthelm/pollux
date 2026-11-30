@@ -18,7 +18,7 @@ Syncing subscriptions, playback positions and the listening log, and seeing what
 playing on each device. "Continue from other devices" in [[library-recommendations]] depends
 on this.
 
-- **Is the playback position shared, or per device?** *Proposed:* per device, with the other devices' playheads shown as "Resume from ..." offers, read from the listening log, and played shared ([[ADR-0057 Each device keeps its own playhead and reads the others from the segment log, and played is shared]], draft). The three stories below each describe part of it. Original note:
+- **Is the playback position shared, or per device?** *Proposed:* per device, with the other devices' playheads shown as "Resume from ..." offers, each device's playheads shared as state, and played shared ([[ADR-0057 Each device writes its own playheads and reads the others' as state]], draft). The three stories below each describe part of it. Original note:
   [[US-0088 Sync playback]] wants the playback position to sync across devices.
   [[US-0092 Per-device playhead]] wants it to point to what was last played on this
   device. [[US-0089 Sync per-device state]] asks to see what is playing on each device and
