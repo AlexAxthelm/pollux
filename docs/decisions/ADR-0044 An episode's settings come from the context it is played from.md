@@ -1,6 +1,6 @@
 ---
 type: decision
-status: superseded
+status: accepted
 feature:
   - "[[settings-cascade]]"
 related:
@@ -14,7 +14,7 @@ related:
 ---
 # An episode's settings come from the context it is played from
 
-**Superseded in part by [[ADR-0054 Queued playback adds a queue step at the head of its route]]:** the route definition now includes an optional Queue step at the head of the playback route. The original decision is preserved below; its other rules remain in force through ADR-0054.
+**Amended by [[ADR-0054 Queued playback adds a queue step at the head of its route]]:** the route definition now includes an optional Queue step at the head of the playback route. The original decision is preserved below; its other rules remain in force through ADR-0054.
 
 ## Context
 

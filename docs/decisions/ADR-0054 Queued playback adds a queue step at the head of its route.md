@@ -23,7 +23,7 @@ The player and listening history need to distinguish a queued play from a direct
 
 ## Decision
 
-This supersedes the route definition in [[ADR-0044 An episode's settings come from the context it is played from]] and the started queue entry's route representation in [[ADR-0046 Queued episodes play before the active playlist resumes]]. Their other rules remain in force, including settings precedence, queue ordering, persistence and resume behavior. Their unresolved queue questions remain unresolved.
+This amends the route definition in [[ADR-0044 An episode's settings come from the context it is played from]] and the started queue entry's route representation in [[ADR-0046 Queued episodes play before the active playlist resumes]]. Their other rules remain in force, including settings precedence, queue ordering, persistence and resume behavior. Their unresolved queue questions remain unresolved.
 
 - **Playback routes have typed steps.** A playlist step still identifies the playlist and its source-entry id. A `Queue` step has neither, occurs at most once, and is valid only at the head. The **origin route** is the playback route with that optional step removed. The origin retains the subscription/provider context as before; direct playback uses the origin route unchanged.
 - **Pending entries store only the origin.** Queueing captures the selected occurrence's origin route. Queueing from the queue UI or from a queued episode's player strips any existing queue prefix, so queue steps never nest.
