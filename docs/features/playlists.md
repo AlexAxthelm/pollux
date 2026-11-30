@@ -83,6 +83,14 @@ The slice is which parts get built first. The milestone is the one in [[ROADMAP]
 
 **Settings in the slice.** The play context carries the route, and the settings resolver walks it ([[ADR-0044 An episode's settings come from the context it is played from]]). Playlist-level settings are wired up for a minimal set only, such as skip time, and only the active playlist's level is read at first: the route is stored from the start, and the levels of included playlists are read when they are built (adding a layer to the resolver, not changing stored data); the other settings join as they are built on the settings branch. Building the resolver over the route is part of this slice. Settings not yet wired up fall through to the subscription and global levels, as they do today.
 
+## As built
+
+*Resolver, first slice.* A pure resolver in `shared/src/playlist_resolver.rs` over the types in `shared/src/domain/playlist.rs`. It is not wired to storage, playback or the UI yet.
+
+- **Built:** sources (show, included playlist, All shows); the path cut for loops ([[ADR-0048 Resolution leaves out a playlist already on the path, and the editor asks before a loop is made]]); the work bound, which fails with no partial result ([[ADR-0053 Resolution is bounded by the work it does, and playlists have no episode limit]]); a playlist with no sources is empty ([[ADR-0050 A playlist with no sources is empty]]); rules First N episodes (include or exclude), Deduplicate, Sort by age, Sort by source, as one stack ([[ADR-0047 A playlist's rules are one ordered stack of operations on the list]]).
+- **Choices made in the build:** a show's natural order is newest first, undated last, with the episode id as the base tie-break for equal dates; sorts are stable, so a later sort is the primary order. An included playlist that does not exist contributes nothing. The work bound is a placeholder (5,000,000) until the performance testing ADR-0053 asks for.
+- **Not built yet:** the rules N per source, Playback status and Title; resolving with an anchor ([[ADR-0049 Playback moves on to whatever follows the finished episode in the re-resolved playlist]]); system playlists; storage; playback; UI.
+
 ## Decisions
 
 - [[ADR-0027 A playlist is a query over sources]]
