@@ -93,6 +93,10 @@ value wins, walking up from the episode:
   episodes from sibling sources in A can have different effective settings. Played from B
   instead, B is the most local.
 - Played from the library: episode → subscription → global.
+- Played from the queue: use the origin route captured when queued. The leading
+  Queue step contributes no settings and is ignored when checking whether route
+  levels still exist ([[ADR-0054 Queued playback adds a queue step at the head of its route]]). The origin playlist can differ from the active
+  playlist waiting to resume. *Queue playback is not built yet.*
 - An unset playlist value falls through to the episode's subscription, so a playlist's
   settings page shows **"Follows each source"** rather than a single inherited value.
 - An episode override beats an explicit playlist value.

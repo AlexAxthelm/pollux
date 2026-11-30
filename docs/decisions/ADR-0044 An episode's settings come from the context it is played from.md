@@ -4,6 +4,7 @@ status: accepted
 feature:
   - "[[settings-cascade]]"
 related:
+  - "[[ADR-0054 Queued playback adds a queue step at the head of its route]]"
   - "[[ADR-0042 A playlist owns an ordered list of hand-picked episodes as a source]]"
   - "[[ADR-0028 A subscription is an implicit single-feed playlist]]"
   - "[[ADR-0029 The active playlist is set by where playback started]]"
@@ -12,6 +13,8 @@ related:
   - "[[US-0170 Playlists inherit from show default settings]]"
 ---
 # An episode's settings come from the context it is played from
+
+**Amended by [[ADR-0054 Queued playback adds a queue step at the head of its route]]:** the route definition now includes an optional Queue step at the head of the playback route. The original decision is preserved below; its other rules remain in force through ADR-0054.
 
 ## Context
 

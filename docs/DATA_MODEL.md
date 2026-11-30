@@ -111,7 +111,8 @@ See also: [[GLOSSARY]] — Playlist.
 
 A join entity between a Playlist and one of its sources. A source may be a
 Subscription, another Playlist (enabling meta-playlists), or the convenience **All shows** source that follows the library. Carries an ordering
-so that "by source" sorts are deterministic.
+so that "by source" sorts are deterministic. Queue is not an allowed PlaylistSource;
+its playback-route step does not make it available to playlist resolution ([[ADR-0054 Queued playback adds a queue step at the head of its route]]).
 
 A further kind of source is the playlist's own **hand-picked list**: single episode ids,
 each with the time it was added (the list's natural order, oldest first). It exists only
@@ -147,11 +148,17 @@ user-facing copy until this is resolved.
 Relationships: references a Playlist or Subscription (via EpisodeSource), and
 an Episode.
 
-When an episode starts, the context also holds its route and the resolved settings values, so the player keeps one consistent copy (see [[ADR-0044 An episode's settings come from the context it is played from]]). Only the final values are stored, not each level's own setting, so if any step of the route is gone (a playlist deleted, or a source entry removed) the playing episode keeps its values until it ends. *Not built yet.*
+When an episode starts, the context also holds its route and the resolved settings values, so the player keeps one consistent copy (see [[ADR-0044 An episode's settings come from the context it is played from]]). The playback route may start with a Queue step; settings use its origin route, with that prefix removed ([[ADR-0054 Queued playback adds a queue step at the head of its route]]). Only the final values are stored, not each level's own setting, so if any step of the origin route is gone (a playlist deleted, or a source entry removed) the playing episode keeps its values until it ends. *Not built yet.*
 
 The queue ([[ADR-0046 Queued episodes play before the active playlist resumes]]) also persists
-with the play context: an ordered list of entries, each an episode id plus the context route it was
-queued from, plus the anchor the playlist resumes after when the queue empties (an episode id and its route), and the source's name as it was when the episode started, so the player can still label it if the playlist is deleted. *Not built yet.*
+with the play context: pending entries each store an episode id and the origin route they were
+queued from, without a Queue prefix. Starting an entry removes it from the pending queue and
+prepends Queue to the playing episode's route; that prefix survives a restart without being
+added again. Queue provenance is derived from it, with no separate `from_queue` field.
+The active source and resume anchor remain separate: the anchor is the interrupted playlist's
+episode id plus its origin route, never replaced by a queued play's origin. The playing
+episode also keeps its origin source's name as it was when it started, so the player can
+still label it if the playlist is deleted. See [[ADR-0054 Queued playback adds a queue step at the head of its route]]. *Not built yet.*
 
 Stored in the single-row `play_context` table as the episode id plus the source as
 a kind and an id (`Subscription` today). Position is not stored here: it lives on
@@ -166,8 +173,11 @@ The following entities are identified but intentionally not defined yet.
 ### PlayHistory
 
 A continuous event log of listening activity: episode, position, device,
-playback speed, wall time. Referenced in [[listening-stats]].
-Required for listening statistics and will interact with sync. Detail deferred.
+playback speed, wall time, and the playback route captured for that listening event.
+The route retains an optional Queue prefix; source grouping uses the origin and
+queued-versus-direct grouping derives from the prefix ([[ADR-0054 Queued playback adds a queue step at the head of its route]]).
+Referenced in [[listening-stats]]. Required for listening statistics and will interact
+with sync. The remaining event schema and aggregation details are deferred.
 
 ### Bookmark
 

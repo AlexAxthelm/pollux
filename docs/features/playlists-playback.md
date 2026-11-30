@@ -40,8 +40,11 @@ or end adds a "Manual ordering" sort to the rules (not MVP;
 see [[ADR-0051 Pinned episodes are a per-playlist list that the Manual ordering sort uses]] and [[US-0242 Order a playlist by hand with top and end pools]]).
 
 **Queue:** A separate queue plays before the active playlist resumes, without
-changing it. See [[ADR-0046 Queued episodes play before the active playlist resumes]].
-*Not built yet.*
+changing it or its saved resume anchor. Pending entries retain their origin route;
+when one starts, its playback route gains a Queue step at the head. Settings still
+come from the origin, and the player shows that origin with a queued badge. The
+queue cannot be used as a playlist source. See [[ADR-0046 Queued episodes play before the active playlist resumes]]
+and [[ADR-0054 Queued playback adds a queue step at the head of its route]]. *Not built yet.*
 
 ## When playback ends, fails or is restored
 
