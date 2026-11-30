@@ -80,6 +80,10 @@ extension DatabaseManager {
                     .references("episodes", column: "id", onDelete: .cascade)
                 t.column("source_kind", .text).notNull()
                 t.column("source_id", .text).notNull()
+                // How the episode was reached from that source (the playlists and source
+                // entries it passed through, ADR-0044). JSON written and read by the core and
+                // opaque here, `[]` for an episode played from a show.
+                t.column("route_json", .text).notNull().defaults(to: "[]")
             }
             try createSettingsTable(db)
             try createPlaylistTables(db)

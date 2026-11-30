@@ -71,8 +71,8 @@ actor DatabaseManager {
     /// everything it does not handle here, and this routes on to `executeEpisode`.
     private func executeAppState(_ operation: StorageOperation) async throws -> StorageResult {
         switch operation {
-        case let .savePlayContext(episodeId, source):
-            try await savePlayContext(episodeId: episodeId, source: source)
+        case let .savePlayContext(episodeId, source, routeJson):
+            try await savePlayContext(episodeId: episodeId, source: source, routeJson: routeJson)
         case .loadPlayContext:
             try loadPlayContext()
         case .clearPlayContext:

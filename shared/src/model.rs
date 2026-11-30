@@ -1,7 +1,9 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::capabilities::player::MediaSource;
-use crate::domain::{Episode, EpisodeSortOrder, EpisodeSource, Playlist, Subscription};
+use crate::domain::{
+    Episode, EpisodeSortOrder, EpisodeSource, PlaybackRoute, Playlist, Subscription,
+};
 use crate::playlists::UnreadablePlaylist;
 use crate::settings::{SettingChange, Settings, SettingsScope};
 use crate::theme::{ThemeId, ThemeMode};
@@ -140,6 +142,10 @@ pub struct ActivePlayback {
     /// What playback was started from (a subscription today, a playlist later); named
     /// by the player's "From:" row and navigated back to from it.
     pub source: EpisodeSource,
+    /// How the episode was reached from that source: the playlists and source entries it came
+    /// through, optionally with a queue step at the head (ADR-0044, ADR-0054). Empty when it was
+    /// played from a show or the library. Fixed when the episode starts and restored with it.
+    pub route: PlaybackRoute,
     /// Whether the shell's engine currently has this episode loaded. False right after
     /// a cold-start restore (and after an error), so the next Play issues a `Load`.
     pub loaded: bool,

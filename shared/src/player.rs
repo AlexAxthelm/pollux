@@ -35,7 +35,7 @@ use crate::app::{
 use crate::capabilities::player::{MediaSource, PlayerOperation, PlayerResult};
 use crate::capabilities::storage::{StorageOperation, StorageResult};
 use crate::defaults::{CONTEXT_SAVE_ATTEMPTS, PLAYED_TOLERANCE_SECS, POSITION_CHECKPOINT_SECS};
-use crate::domain::{DownloadStatus, Episode, EpisodeSource, PlaybackStatus};
+use crate::domain::{DownloadStatus, Episode, EpisodeSource, PlaybackRoute, PlaybackStatus};
 use crate::effect::Effect;
 use crate::html::strip_html_preview;
 use crate::model::{ActivePlayback, Model};
@@ -114,11 +114,14 @@ fn persist_playback(episode_id: &str, status: PlaybackStatus, position_secs: Opt
     .then_send(|r| Event::PlaybackPersisted(Box::new(r)))
 }
 
-fn save_play_context(episode_id: &str, source: &EpisodeSource) -> Cmd {
+fn save_play_context(episode_id: &str, source: &EpisodeSource, route: &PlaybackRoute) -> Cmd {
     let id = episode_id.to_string();
     Command::request_from_shell(StorageOperation::SavePlayContext {
         episode_id: episode_id.to_string(),
         source: source.clone(),
+        // A route is a list of ids and cannot fail to serialize; an empty one is the safe
+        // reading if it somehow did, since a route only narrows where settings come from.
+        route_json: serde_json::to_string(route).unwrap_or_else(|_| "[]".to_string()),
     })
     .then_send(move |r| Event::PlayContextSaved {
         episode_id: id.clone(),
@@ -195,11 +198,11 @@ fn checkpoint(model: &mut Model) -> Cmd {
     // is one that won't succeed, and trying again at every checkpoint only costs writes.
     let retry_context =
         !active.context_saved && active.context_save_failures < CONTEXT_SAVE_ATTEMPTS;
-    let unsaved_context = retry_context.then(|| active.source.clone());
+    let unsaved_context = retry_context.then(|| (active.source.clone(), active.route.clone()));
     sync_episode_row(model, &id, &PlaybackStatus::InProgress, position);
     let write = persist_playback(&id, PlaybackStatus::InProgress, position);
     match unsaved_context {
-        Some(source) => write.and(save_play_context(&id, &source)),
+        Some((source, route)) => write.and(save_play_context(&id, &source, &route)),
         None => write,
     }
 }
@@ -280,6 +283,8 @@ pub(crate) fn play_episode(model: &mut Model, episode_id: &str) -> Cmd {
     let source = EpisodeSource::Subscription {
         id: episode.subscription_id.clone(),
     };
+    // Played from a show, so it passed through no playlist.
+    let route = PlaybackRoute::default();
     // A played episode restarts from the top; otherwise resume with the usual rewind.
     let saved = match episode.playback_status {
         PlaybackStatus::Played => 0,
@@ -301,6 +306,7 @@ pub(crate) fn play_episode(model: &mut Model, episode_id: &str) -> Cmd {
         is_playing: true,
         media: media.clone(),
         source: source.clone(),
+        route: route.clone(),
         loaded: true,
         last_checkpoint_secs: start,
         resume_after_interruption: false,
@@ -317,7 +323,7 @@ pub(crate) fn play_episode(model: &mut Model, episode_id: &str) -> Cmd {
             PlaybackStatus::InProgress,
             Some(start),
         ))
-        .and(save_play_context(episode_id, &source))
+        .and(save_play_context(episode_id, &source, &route))
         .and(player_op(
             session,
             PlayerOperation::Load {
@@ -702,7 +708,12 @@ pub(crate) fn on_context_loaded(model: &mut Model, result: StorageResult) -> Cmd
     if model.active_playback.is_some() {
         return Command::done();
     }
-    let StorageResult::PlayContext { episode, source } = result else {
+    let StorageResult::PlayContext {
+        episode,
+        source,
+        route_json,
+    } = result
+    else {
         return Command::done();
     };
     if episode.playback_status == PlaybackStatus::Played {
@@ -712,6 +723,10 @@ pub(crate) fn on_context_loaded(model: &mut Model, result: StorageResult) -> Cmd
     model.active_playback = Some(ActivePlayback {
         media: source_for(&episode),
         source,
+        // A route that will not read (written by a newer build, or damaged) must not cost
+        // the listener their episode, so it restores as no route. The values that came from
+        // it are only used for settings, which then fall back to the show and the globals.
+        route: serde_json::from_str(&route_json).unwrap_or_default(),
         episode,
         session: 0,
         position_secs: position,
@@ -782,6 +797,21 @@ pub(crate) fn player_view(model: &Model) -> Option<PlayerView> {
             .iter()
             .find(|s| &s.id == id)
             .map(|s| s.title.clone())
+            .unwrap_or_default(),
+        // A playlist is named as it is now. A deleted one will be named from the name saved
+        // when the episode started; that is not built yet, so it is blank until then.
+        EpisodeSource::Playlist { id } => model
+            .playlists
+            .iter()
+            .find(|p| &p.id == id)
+            .map(|p| p.name.clone())
+            .or_else(|| {
+                model
+                    .unreadable_playlists
+                    .iter()
+                    .find(|p| &p.id == id)
+                    .map(|p| p.name.clone())
+            })
             .unwrap_or_default(),
     };
     // A blank description is no show notes at all, so the page can be left out.

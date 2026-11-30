@@ -150,7 +150,7 @@ user-facing copy until this is resolved.
 Relationships: references a Playlist or Subscription (via EpisodeSource), and
 an Episode.
 
-When an episode starts, the context also holds its route and the resolved settings values, so the player keeps one consistent copy (see [[ADR-0044 An episode's settings come from the context it is played from]]). The playback route may start with a Queue step; settings use its origin route, with that prefix removed ([[ADR-0054 Queued playback adds a queue step at the head of its route]]). Only the final values are stored, not each level's own setting, so if any step of the origin route is gone (a playlist deleted, or a source entry removed) the playing episode keeps its values until it ends. *Not built yet.*
+When an episode starts, the context also holds its route and the resolved settings values, so the player keeps one consistent copy (see [[ADR-0044 An episode's settings come from the context it is played from]]). The playback route may start with a Queue step; settings use its origin route, with that prefix removed ([[ADR-0054 Queued playback adds a queue step at the head of its route]]). Only the final values are stored, not each level's own setting, so if any step of the origin route is gone (a playlist deleted, or a source entry removed) the playing episode keeps its values until it ends. *Not built yet:* the resolved settings values. *Built:* the route (below).
 
 The queue ([[ADR-0046 Queued episodes play before the active playlist resumes]]) also persists
 with the play context: pending entries each store an episode id and the origin route they were
@@ -163,7 +163,7 @@ episode also keeps its origin source's name as it was when it started, so the pl
 still label it if the playlist is deleted. See [[ADR-0054 Queued playback adds a queue step at the head of its route]]. *Not built yet.*
 
 Stored in the single-row `play_context` table as the episode id plus the source as
-a kind and an id (`Subscription` today). Position is not stored here: it lives on
+a kind and an id (`Subscription` or `Playlist`), and the route as one JSON string (`route_json`, written and read by the core and opaque to the shell, `[]` for an episode played from a show). A route that will not read on restore (damaged, or written by a newer build) restores as no route and does not cost the listener the episode. Position is not stored here: it lives on
 the episode row, so the two can never disagree.
 
 ---

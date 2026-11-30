@@ -54,6 +54,9 @@ pub enum StorageOperation {
     SavePlayContext {
         episode_id: String,
         source: EpisodeSource,
+        /// The playback route as JSON, written and read by the core and opaque to the shell
+        /// (as the settings and the playlist rules are). `[]` when there is none.
+        route_json: String,
     },
     /// The playback last saved by `SavePlayContext`, as `PlayContext`, or `NotFound`.
     LoadPlayContext,
@@ -107,6 +110,7 @@ pub enum StorageResult {
     PlayContext {
         episode: Episode,
         source: EpisodeSource,
+        route_json: String,
     },
     /// Answer to `UpdateRefreshState`: how many episodes that write flagged
     /// `RemovedFromFeed` (a 304 confirms pending absences; nothing else flags any).
