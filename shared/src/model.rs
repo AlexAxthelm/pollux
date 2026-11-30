@@ -1,7 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::capabilities::player::MediaSource;
-use crate::domain::{Episode, EpisodeSortOrder, EpisodeSource, Subscription};
+use crate::domain::{Episode, EpisodeSortOrder, EpisodeSource, Playlist, Subscription};
+use crate::playlists::UnreadablePlaylist;
 use crate::settings::{SettingChange, Settings, SettingsScope};
 use crate::theme::{ThemeId, ThemeMode};
 use crate::view_model::DownloadNotice;
@@ -9,6 +10,14 @@ use crate::view_model::DownloadNotice;
 #[derive(Default)]
 pub struct Model {
     pub subscriptions: Vec<Subscription>,
+    // The saved playlists, in the order they were first saved, and the ones this build could
+    // not read. Kept apart from the library `loading`/`error` like the settings are. Saving a
+    // playlist must wait for `playlists_loaded`, as saving settings does (US-0235), or a failed
+    // read could be overwritten by the next change.
+    pub playlists: Vec<Playlist>,
+    pub unreadable_playlists: Vec<UnreadablePlaylist>,
+    pub playlists_loaded: bool,
+    pub playlists_error: Option<String>,
     pub loading: bool,
     pub error: Option<String>,
 

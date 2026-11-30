@@ -46,8 +46,10 @@ pollux/
 │   │   ├── view_model.rs   # ViewModel — serializable projection for the shell
 │   │   ├── effect.rs       # Effect enum (Render / Storage / Http / Download / Player)
 │   │   ├── capabilities/   # Storage, Http, Download, Player operation & result types
-│   │   ├── domain/         # Episode, EpisodeSource, Subscription
+│   │   ├── domain/         # Episode, EpisodeSource, Subscription, Playlist
 │   │   ├── player.rs       # Player policy: resume, skip, played; the engine is the shell's
+│   │   ├── playlists.rs    # Saved playlists: loaded at launch, kept in the model, listed in the library view
+│   │   ├── playlist_resolver.rs  # Pure: a playlist's sources and rules → an ordered episode list
 │   │   ├── player/         # Player tests, split by concern
 │   │   ├── feed_parser.rs  # RSS → Subscription + Episodes
 │   │   ├── html.rs         # Show-notes and description text helpers

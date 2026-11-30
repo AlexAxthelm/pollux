@@ -17,6 +17,7 @@ use crate::feed_parser::{now_unix, parse_feed};
 use crate::html::strip_html_preview;
 use crate::model::{DownloadProgress, Model, QueuedDownload};
 use crate::player;
+use crate::playlists;
 use crate::settings::{self, SettingChange, SettingsScope};
 use crate::theme::{theme_view, ThemeId, ThemeMode};
 use crate::view_model::{
@@ -62,6 +63,7 @@ impl App for Pollux {
                 subscriptions
                     .and(context)
                     .and(settings::load_all(model))
+                    .and(playlists::load_all())
                     .and(render())
             }
             Event::ResumePendingDownloads => {
@@ -702,6 +704,7 @@ impl App for Pollux {
                 player::on_response(model, session, *result)
             }
             Event::PlayContextLoaded(result) => player::on_context_loaded(model, *result),
+            Event::PlaylistsLoaded(result) => playlists::on_loaded(model, *result),
             Event::RetrySettingsLoad => settings::retry_load(model),
             Event::SettingsLoaded(result) => {
                 let mut cmd = settings::on_loaded(model, *result);
@@ -757,6 +760,8 @@ impl App for Pollux {
                 loading: model.loading,
                 error: model.error.clone(),
                 refreshing: model.refreshing.is_some() || !model.refresh_queue.is_empty(),
+                playlists: playlists::summaries(model),
+                playlists_error: model.playlists_error.clone(),
             },
             subscription_detail: build_subscription_detail(model),
             player: player::player_view(model),
@@ -1466,6 +1471,8 @@ pub enum Event {
     /// Every setting saved by an earlier session (global and per subscription), loaded at
     /// launch, or by a retry.
     SettingsLoaded(Box<StorageResult>),
+    /// Every playlist the user has saved, loaded at launch.
+    PlaylistsLoaded(Box<StorageResult>),
     /// The app came to the foreground: if the launch read of the saved settings failed, read
     /// them again. Does nothing once a read has succeeded or while one is in flight.
     RetrySettingsLoad,
@@ -1605,8 +1612,8 @@ mod tests {
         assert!(model.loading);
 
         let effects: Vec<Effect> = cmd.effects().collect();
-        // ListSubscriptions + LoadPlayContext + LoadAllSettings + render.
-        assert_eq!(effects.len(), 4);
+        // ListSubscriptions + LoadPlayContext + LoadAllSettings + LoadAllPlaylists + render.
+        assert_eq!(effects.len(), 5);
 
         let has_context = effects
             .iter()
