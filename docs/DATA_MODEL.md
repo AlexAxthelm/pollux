@@ -163,13 +163,16 @@ the episode row, so the two can never disagree.
 
 The following entities are identified but intentionally not defined yet.
 
-### PlayHistory
+### PlaybackSegment
 
-A continuous event log of listening activity: episode, position, device,
-playback speed, wall time. Referenced in [[listening-stats]].
-Required for listening statistics and will interact with sync. Detail deferred.
-Proposed shape and the identity questions to settle before the schema is frozen:
-[[ADR-0054 The app keeps an append-only log of what happened alongside the state tables]] (draft).
+One continuous stretch of listening to one episode: the show and episode keys,
+device, start and end time, start and end position, speed, listened time, route,
+whether it came from the queue, and why it ended. An append-only log for
+[[listening-stats]]; position and played status stay on the episode. The segment
+in progress is kept in `play_context` and moved into the log when it closes.
+Shape and rules: [[ADR-0054 Listening is recorded as an append-only log of playback segments]]
+(draft); the keys it uses: [[ADR-0055 Logged and synced data is keyed by identities that agree across devices]]
+(draft). *Not built yet.*
 
 ### Bookmark
 
@@ -179,7 +182,9 @@ A user-set timestamp on an episode, with an optional text note. Referenced in
 ### Device
 
 Represents a physical device the app runs on. Required for per-device storage
-rules and sync. Detail deferred until sync is scoped.
+rules and sync, and a device id is needed on every playback segment
+([[ADR-0055 Logged and synced data is keyed by identities that agree across devices]]).
+Detail deferred until sync is scoped.
 
 See also: [[storage-sync]], [[sync-downloads]], [[sync]].
 

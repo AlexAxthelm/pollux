@@ -107,6 +107,10 @@ For code-facing definitions and entity relationships, see [[DATA_MODEL]].
   internal term; the user-facing affordance may be a star or equivalent icon.
   Flagged episodes are protected from automatic eviction.
 
+- **Listening history**: the log of playback segments, one per continuous stretch of
+  listening. It feeds [[listening-stats]] only; it never decides what is played or where to
+  resume. Proposed, not built: [[ADR-0054 Listening is recorded as an append-only log of playback segments]].
+
 ---
 
 ## Storage
