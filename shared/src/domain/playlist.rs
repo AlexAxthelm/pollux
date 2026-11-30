@@ -1,3 +1,4 @@
+use facet::Facet;
 use serde::{Deserialize, Serialize};
 
 /// A playlist: a query over an ordered list of sources, with one ordered stack of rules
@@ -17,7 +18,8 @@ pub struct Playlist {
     pub rules: Vec<PlaylistRule>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Facet, Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[repr(C)]
 pub enum PlaylistSource {
     Subscription {
         id: String,
@@ -95,4 +97,105 @@ pub enum PlaylistRule {
     /// Groups episodes in the order of the Sources section; shows from All shows follow
     /// the library's order.
     SortBySource,
+}
+
+/// A playlist as the shell stores it: the name and the sources as typed values, the rules
+/// as one JSON string each, in stack order. The JSON is the core's and opaque to the shell
+/// (as in ADR-0045), so a new rule type or parameter needs no schema change and no Swift.
+#[derive(Facet, Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct StoredPlaylist {
+    pub id: String,
+    pub name: String,
+    pub sources: Vec<PlaylistSource>,
+    pub rules: Vec<String>,
+}
+
+impl Playlist {
+    pub fn to_stored(&self) -> Result<StoredPlaylist, serde_json::Error> {
+        Ok(StoredPlaylist {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            sources: self.sources.clone(),
+            rules: self
+                .rules
+                .iter()
+                .map(serde_json::to_string)
+                .collect::<Result<_, _>>()?,
+        })
+    }
+
+    /// Fails if a rule's JSON is not one this build understands (for example one written
+    /// by a newer build); the caller decides what to do with such a playlist.
+    pub fn from_stored(stored: &StoredPlaylist) -> Result<Playlist, serde_json::Error> {
+        Ok(Playlist {
+            id: stored.id.clone(),
+            name: stored.name.clone(),
+            sources: stored.sources.clone(),
+            rules: stored
+                .rules
+                .iter()
+                .map(|json| serde_json::from_str(json))
+                .collect::<Result<_, _>>()?,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> Playlist {
+        Playlist {
+            id: "p".to_string(),
+            name: "Morning".to_string(),
+            sources: vec![
+                PlaylistSource::Subscription {
+                    id: "a".to_string(),
+                },
+                PlaylistSource::Playlist {
+                    id: "q".to_string(),
+                },
+                PlaylistSource::AllShows,
+            ],
+            rules: vec![
+                PlaylistRule::Deduplicate,
+                PlaylistRule::NPerSource {
+                    count: 2,
+                    direction: AgeEnd::Newest,
+                    polarity: Polarity::Exclude,
+                },
+                PlaylistRule::PlaybackStatus {
+                    statuses: vec![PlaylistStatus::NotPlayed, PlaylistStatus::InProgress],
+                    polarity: Polarity::Include,
+                },
+                PlaylistRule::Title {
+                    text: "news".to_string(),
+                    case_sensitive: false,
+                    polarity: Polarity::Include,
+                },
+                PlaylistRule::SortByAge {
+                    direction: SortDirection::Asc,
+                },
+                PlaylistRule::SortBySource,
+            ],
+        }
+    }
+
+    #[test]
+    fn a_playlist_survives_storing_and_loading() {
+        let playlist = sample();
+        let stored = playlist.to_stored().expect("rules should serialize");
+        assert_eq!(stored.rules.len(), playlist.rules.len());
+        let loaded = Playlist::from_stored(&stored).expect("rules should parse");
+        assert_eq!(loaded, playlist);
+    }
+
+    #[test]
+    fn a_rule_this_build_does_not_know_fails_to_load() {
+        let mut stored = sample().to_stored().expect("rules should serialize");
+        stored
+            .rules
+            .push(r#"{"ByMood":{"mood":"calm"}}"#.to_string());
+        assert!(Playlist::from_stored(&stored).is_err());
+    }
 }

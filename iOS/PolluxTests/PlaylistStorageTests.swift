@@ -1,0 +1,100 @@
+import App
+import Foundation
+import GRDB
+@testable import Pollux
+import Testing
+
+private func makeManager() throws -> DatabaseManager {
+    let path = FileManager.default.temporaryDirectory
+        .appendingPathComponent(UUID().uuidString + ".sqlite").path
+    return try DatabaseManager(path: path)
+}
+
+private func playlist(
+    _ id: String,
+    name: String = "Mix",
+    sources: [PlaylistSource] = [],
+    rules: [String] = [],
+) -> StoredPlaylist {
+    StoredPlaylist(id: id, name: name, sources: sources, rules: rules)
+}
+
+private func loaded(_ db: DatabaseManager) async throws -> [StoredPlaylist] {
+    guard case let .playlists(all) = try await db.execute(.loadAllPlaylists) else {
+        Issue.record("Expected .playlists")
+        return []
+    }
+    return all
+}
+
+struct PlaylistStorageTests {
+    @Test func `nothing saved loads as an empty list`() async throws {
+        let db = try makeManager()
+        #expect(try await loaded(db).isEmpty)
+    }
+
+    @Test func `a playlist comes back as saved, sources and rules in order`() async throws {
+        let db = try makeManager()
+        let saved = playlist(
+            "p",
+            name: "Morning",
+            sources: [.playlist(id: "q"), .allShows, .subscription(id: "a")],
+            rules: [#""Deduplicate""#, #"{"FirstN":{"count":3,"polarity":"Include"}}"#],
+        )
+        try await db.execute(.savePlaylist(saved))
+        #expect(try await loaded(db) == [saved])
+    }
+
+    @Test func `saving again replaces the sources and rules and keeps the place`() async throws {
+        let db = try makeManager()
+        try await db.execute(.savePlaylist(playlist("p", sources: [.allShows], rules: [#""Deduplicate""#])))
+        try await db.execute(.savePlaylist(playlist("q")))
+        let edited = playlist("p", name: "Renamed", sources: [.subscription(id: "a")])
+        try await db.execute(.savePlaylist(edited))
+        #expect(try await loaded(db).map(\.id) == ["p", "q"])
+        #expect(try await loaded(db).first == edited)
+    }
+
+    @Test func `deleting a playlist removes it and it as a source of the others`() async throws {
+        let db = try makeManager()
+        try await db.execute(.savePlaylist(playlist("p", sources: [.playlist(id: "q"), .allShows])))
+        try await db.execute(.savePlaylist(playlist("q", rules: [#""Deduplicate""#])))
+        // There is no playlist settings level in the core yet; seed the row it will use.
+        try await db.db.write { db in
+            try db.execute(sql: "INSERT INTO settings VALUES ('playlist', 'q', '{}')")
+        }
+        try await db.execute(.deletePlaylist(id: "q"))
+        #expect(try await loaded(db) == [playlist("p", sources: [.allShows])])
+        guard case let .allSettings(settings) = try await db.execute(.loadAllSettings) else {
+            Issue.record("Expected .allSettings")
+            return
+        }
+        #expect(settings.isEmpty)
+    }
+
+    @Test func `deleting a subscription removes it as a source`() async throws {
+        let db = try makeManager()
+        let sub = Subscription(
+            id: "a", feedUrl: "https://example.com/a.rss", title: "A", artworkUrl: nil,
+            description: nil, lastRefreshed: nil, createdAt: 0, etag: nil, lastModified: nil,
+            lastRefreshError: nil, retryAfterUntil: nil,
+        )
+        try await db.execute(.upsertSubscription(sub))
+        try await db.execute(.savePlaylist(playlist("p", sources: [.subscription(id: "a"), .allShows])))
+        try await db.execute(.deleteSubscription(id: "a"))
+        #expect(try await loaded(db) == [playlist("p", sources: [.allShows])])
+    }
+
+    @Test func `a source of an unknown kind is kept but not returned`() async throws {
+        let db = try makeManager()
+        try await db.execute(.savePlaylist(playlist("p", sources: [.allShows])))
+        try await db.db.write { db in
+            try db.execute(sql: "INSERT INTO playlist_sources VALUES ('p', 5, 'tag', 'x')")
+        }
+        #expect(try await loaded(db) == [playlist("p", sources: [.allShows])])
+        let count = try await db.db.read { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM playlist_sources") ?? 0
+        }
+        #expect(count == 2)
+    }
+}

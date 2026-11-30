@@ -133,6 +133,8 @@ One row of a playlist's rule stack ([[ADR-0047 A playlist's rules are one ordere
 - `direction` (asc or desc): sorts that have one.
 - `position`: its place in the stack; how the rules combine is in [[ADR-0047 A playlist's rules are one ordered stack of operations on the list]].
 
+*As built:* the row stores `position` and one JSON string holding the whole rule (its kind, parameters, polarity and direction), so the columns above are fields of that JSON and a new rule needs no schema change.
+
 A playlist has at most one Deduplicate and at most one Manual ordering (which exists while the playlist has pins, PlaylistPin above). The Sources section is a different ordered list: PlaylistSource keeps its own order, which the "by source" sort and Deduplicate's "first" read.
 
 ### PlayContext *(Identified)*

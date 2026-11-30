@@ -2,7 +2,9 @@ use crux_core::capability::Operation;
 use facet::Facet;
 use serde::{Deserialize, Serialize};
 
-use crate::domain::{DownloadStatus, Episode, EpisodeSource, PlaybackStatus, Subscription};
+use crate::domain::{
+    DownloadStatus, Episode, EpisodeSource, PlaybackStatus, StoredPlaylist, Subscription,
+};
 use crate::settings::{SavedSettings, SettingsScope};
 
 #[derive(Facet, Serialize, Deserialize, Clone, Debug)]
@@ -81,6 +83,16 @@ pub enum StorageOperation {
     /// Every saved settings document, as `StorageResult::AllSettings` (empty when nothing is
     /// saved). A subscription's document is removed with the subscription.
     LoadAllSettings,
+    /// Stores a playlist's whole definition, replacing what was there: the name, the
+    /// sources and the rule stack, in order, in one transaction.
+    SavePlaylist(StoredPlaylist),
+    /// Every saved playlist, as `StorageResult::Playlists`.
+    LoadAllPlaylists,
+    /// Removes the playlist, its sources and rules, and it as a source of any other
+    /// playlist. Deleting a subscription likewise removes it as a source.
+    DeletePlaylist {
+        id: String,
+    },
 }
 
 #[derive(Facet, Serialize, Deserialize, Clone, Debug)]
@@ -101,6 +113,8 @@ pub enum StorageResult {
     EpisodesRemoved(u64),
     /// Answer to `LoadAllSettings`: each level's saved JSON, exactly as it was saved.
     AllSettings(Vec<SavedSettings>),
+    /// Answer to `LoadAllPlaylists`.
+    Playlists(Vec<StoredPlaylist>),
     NotFound,
     Error(String),
 }
