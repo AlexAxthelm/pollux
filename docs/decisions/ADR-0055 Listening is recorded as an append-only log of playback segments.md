@@ -5,6 +5,7 @@ feature:
   - "[[listening-stats]]"
   - "[[sync-playback]]"
 related:
+  - "[[ADR-0057 Each device keeps its own playhead and reads the others from the segment log, and played is shared]]"
   - "[[ADR-0056 Logged and synced data is keyed by identities that agree across devices]]"
   - "[[ADR-0040 The database schema is a single baseline until the first release]]"
   - "[[ADR-0002 Played is decided when the listener leaves an episode]]"
@@ -35,7 +36,7 @@ Two reviews of the first draft of this note (and the discussion before them) nar
 
 *Proposed, not decided.* Keep the state tables as the authoritative model for the library. Add one append-only table of **playback segments** in the same SQLite file, for listening statistics.
 
-**State stays state.** Playback position, playback status and flags stay on the episode row and sync as state, if and when they sync ([[sync-playback]] still has the open question of whether the playhead is shared or per device). The log is never read to resume an episode or to decide what is played. So pausing, exporting or erasing the log changes no behaviour.
+**State stays state, for this device.** Playback position, playback status and flags stay on the episode row and are this device's own; the log is never read to resume an episode here or to decide what is played. Played is shared across devices as state, with a timestamp ([[ADR-0057 Each device keeps its own playhead and reads the others from the segment log, and played is shared]]). The one thing read from the log is **other devices' playheads**, so pausing or erasing the log does affect them, and that is accepted.
 
 **A segment is one continuous stretch of listening to one episode.** It closes, and a new one opens if playback continues, when:
 

@@ -82,6 +82,10 @@ need care:
   present, so only absent episodes keep it. An episode is flagged once its clock
   is at least `removalGraceSeconds` (48 hours) old.
 
+#### Played is shared, position is not
+
+*Proposed* ([[ADR-0057 Each device keeps its own playhead and reads the others from the segment log, and played is shared]]): whether an episode is played is shared across devices, so it carries a `played_changed_at` time for merging, and `playback_status` stays as the local view. The position (`playback_position_secs`) is this device's own. *Not built yet.*
+
 #### Schema baseline
 
 See [[ADR-0040 The database schema is a single baseline until the first release]].
