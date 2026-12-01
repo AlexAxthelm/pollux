@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::domain::{
     AgeEnd, PlaybackRoute, PlaybackStatus, Playlist, PlaylistRule, PlaylistSource, PlaylistStatus,
-    Polarity, ResolverEpisode, SortDirection,
+    Polarity, ResolverEpisode, RouteStep, SortDirection,
 };
 
 /// The most work one resolution may do before it fails, counting every playlist expanded
@@ -150,18 +150,70 @@ impl Occurrence<'_> {
     }
 }
 
+/// The occurrence that is playing, so that it keeps its place in the list it is playing from
+/// (ADR-0049, ADR-0056): the episode and the origin route it was reached by. The
+/// playback-status filters keep exactly this occurrence, whatever they say, and every other
+/// rule treats it like any other episode. Used only when its status has changed since it
+/// started (marked played by hand, a queue that drained since it finished, a retry after a
+/// failed advance) or a status filter was edited while it played. At a normal advance it is
+/// not needed, because the list is resolved just before the episode is marked played.
+///
+/// It names a copy, not an episode: with Deduplicate off the same episode can occur twice, and
+/// only the copy with this route is held in place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Anchor {
+    episode_id: String,
+    /// The origin route, root first: playlist steps only.
+    steps: Vec<RouteStep>,
+}
+
+impl Anchor {
+    /// An anchor for `episode_id` reached by `route`. A queue step at the head is left out:
+    /// the anchor is the occurrence in the playlist, not the passage through the queue
+    /// (ADR-0054).
+    pub fn new(episode_id: impl Into<String>, route: &PlaybackRoute) -> Anchor {
+        Anchor {
+            episode_id: episode_id.into(),
+            steps: route.origin().to_vec(),
+        }
+    }
+}
+
 /// Resolves `playlist_id` against `library` with the standard work bound.
 pub fn resolve<'a>(
     library: &'a Library,
     playlist_id: &str,
 ) -> Result<Vec<Occurrence<'a>>, ResolveError> {
-    resolve_with_bound(library, playlist_id, WORK_BOUND)
+    resolve_anchored(library, playlist_id, None)
+}
+
+/// As [`resolve`], holding the anchored occurrence in place against the playback-status
+/// filters (see [`Anchor`]). The anchor changes which episodes pass those filters and nothing
+/// else. It can lengthen the lists the later rules work on, and so the work counted, so a
+/// preview and an anchored playback resolution agree on the result but not always on the
+/// count (ADR-0053).
+pub fn resolve_anchored<'a>(
+    library: &'a Library,
+    playlist_id: &str,
+    anchor: Option<&Anchor>,
+) -> Result<Vec<Occurrence<'a>>, ResolveError> {
+    resolve_anchored_with_bound(library, playlist_id, anchor, WORK_BOUND)
 }
 
 /// As [`resolve`], with an explicit work bound (for tests).
 pub fn resolve_with_bound<'a>(
     library: &'a Library,
     playlist_id: &str,
+    bound: usize,
+) -> Result<Vec<Occurrence<'a>>, ResolveError> {
+    resolve_anchored_with_bound(library, playlist_id, None, bound)
+}
+
+/// As [`resolve_anchored`], with an explicit work bound (for tests).
+pub fn resolve_anchored_with_bound<'a>(
+    library: &'a Library,
+    playlist_id: &str,
+    anchor: Option<&Anchor>,
     bound: usize,
 ) -> Result<Vec<Occurrence<'a>>, ResolveError> {
     let playlist = library
@@ -173,6 +225,8 @@ pub fn resolve_with_bound<'a>(
         bound,
         work: 0,
         path: Vec::new(),
+        anchor,
+        descent: Vec::new(),
     };
     let items = walk.playlist(playlist)?;
     Ok(items
@@ -207,15 +261,20 @@ struct Item<'a> {
     route: Vec<RouteStepRef<'a>>,
 }
 
-struct Walk<'a> {
+struct Walk<'a, 'b> {
     library: &'a Library,
     bound: usize,
     work: usize,
     /// Playlists being resolved, root first (ADR-0048).
     path: Vec<&'a str>,
+    anchor: Option<&'b Anchor>,
+    /// How the walk came down to the playlist being resolved: for each ancestor, root first,
+    /// the playlist and the entry that included the next one. The same shape as the first
+    /// steps of a route, so it can be compared with an anchor's.
+    descent: Vec<RouteStepRef<'a>>,
 }
 
-impl<'a> Walk<'a> {
+impl<'a> Walk<'a, '_> {
     fn charge(&mut self, amount: usize) -> Result<(), ResolveError> {
         self.work = self.work.saturating_add(amount);
         if self.work > self.bound {
@@ -263,7 +322,9 @@ impl<'a> Walk<'a> {
                     let Some(included) = self.library.playlists.get(id) else {
                         continue;
                     };
+                    self.descent.push(step);
                     let inner = self.playlist(included)?;
+                    self.descent.pop();
                     self.charge(inner.len())?;
                     let source = SourceKey { section, show: 0 };
                     items.extend(inner.into_iter().map(|item| {
@@ -297,12 +358,28 @@ impl<'a> Walk<'a> {
             }
         }
 
+        // The anchor, if the walk came down to this playlist by the steps it names.
+        let depth = self.descent.len();
+        let here = self.anchor.and_then(|a| {
+            let (above, below) = (a.steps.get(..depth)?, a.steps.get(depth..)?);
+            let came_by_anchor = self.descent.len() == above.len()
+                && self
+                    .descent
+                    .iter()
+                    .zip(above)
+                    .all(|(have, want)| step_is(want, have));
+            came_by_anchor.then_some(AnchorHere {
+                episode_id: a.episode_id.as_str(),
+                steps: below,
+            })
+        });
+
         for rule in &playlist.rules {
             // Each rule is a pass over the list, so it costs about the list's length (at
             // least 1, so a stack of rules on an empty list still counts). A sort really
             // costs n log n; this is a guard against a runaway, not a profile (ADR-0053).
             self.charge(items.len().max(1))?;
-            apply_rule(rule, &mut items);
+            apply_rule(rule, &mut items, here.as_ref());
         }
 
         self.path.pop();
@@ -346,7 +423,7 @@ fn by_age(a: &ResolverEpisode, b: &ResolverEpisode, direction: SortDirection) ->
     }
 }
 
-fn apply_rule(rule: &PlaylistRule, items: &mut Vec<Item<'_>>) {
+fn apply_rule(rule: &PlaylistRule, items: &mut Vec<Item<'_>>, anchor: Option<&AnchorHere<'_>>) {
     match rule {
         PlaylistRule::Deduplicate => {
             let mut seen: HashSet<&str> = HashSet::new();
@@ -389,10 +466,20 @@ fn apply_rule(rule: &PlaylistRule, items: &mut Vec<Item<'_>>) {
             retain_by(items, *polarity, |index, _| in_top[index]);
         }
         PlaylistRule::PlaybackStatus { statuses, polarity } => {
-            retain_by(items, *polarity, |_, item| {
-                statuses
+            let include = *polarity == Polarity::Include;
+            let mut keep = Vec::with_capacity(items.len());
+            for item in items.iter() {
+                // The anchored occurrence passes every status filter, include or exclude.
+                let held = anchor.is_some_and(|a| a.is(item.episode, &item.route));
+                let matched = statuses
                     .iter()
-                    .any(|status| matches_status(item.episode, *status))
+                    .any(|status| matches_status(item.episode, *status));
+                keep.push(held || matched == include);
+            }
+            let mut index = 0;
+            items.retain(|_| {
+                index += 1;
+                keep[index - 1]
             });
         }
         PlaylistRule::Title {
@@ -420,6 +507,32 @@ fn apply_rule(rule: &PlaylistRule, items: &mut Vec<Item<'_>>) {
         }
         PlaylistRule::SortBySource => items.sort_by_key(|item| item.source),
     }
+}
+
+/// The anchor as one playlist sees it: the episode, and the rest of its route from this
+/// playlist down. Only made when the walk came down by the anchor's own steps, so an item that
+/// matches is the anchored occurrence and not another copy of the episode.
+struct AnchorHere<'x> {
+    episode_id: &'x str,
+    steps: &'x [RouteStep],
+}
+
+impl AnchorHere<'_> {
+    /// `route` is innermost first, as items carry it while they are being resolved.
+    fn is(&self, episode: &ResolverEpisode, route: &[RouteStepRef<'_>]) -> bool {
+        episode.id == self.episode_id
+            && route.len() == self.steps.len()
+            && route
+                .iter()
+                .rev()
+                .zip(self.steps)
+                .all(|(have, want)| step_is(want, have))
+    }
+}
+
+fn step_is(step: &RouteStep, have: &RouteStepRef<'_>) -> bool {
+    matches!(step, RouteStep::Playlist { playlist_id, entry_id }
+        if playlist_id == have.playlist_id && entry_id == have.entry_id)
 }
 
 /// Keeps the items `matches` says yes to (include) or no to (exclude), in order.
@@ -1299,6 +1412,255 @@ mod tests {
         let queued = route.clone().into_queued();
         assert!(queued.is_queued());
         assert_eq!(queued.origin(), route.steps());
+    }
+
+    // --- the anchor (ADR-0049, ADR-0056) ---
+
+    fn not_played_filter() -> PlaylistRule {
+        PlaylistRule::PlaybackStatus {
+            statuses: vec![PlaylistStatus::NotPlayed],
+            polarity: Polarity::Include,
+        }
+    }
+
+    fn played(mut e: ResolverEpisode) -> ResolverEpisode {
+        e.playback_status = PlaybackStatus::Played;
+        e
+    }
+
+    fn anchor_for(episode: &str, steps: &[(String, String)]) -> Anchor {
+        Anchor::new(
+            episode,
+            &PlaybackRoute::from_playlist_steps(steps.iter().cloned()),
+        )
+    }
+
+    /// Show `a` with a1 (oldest), a2, a3 (newest); a2 is the one that was playing and is now
+    /// marked played, in a playlist that only lists what is not played.
+    fn playing_a2() -> (Library, Playlist) {
+        let eps = vec![
+            episode("a1", "a", Some(10)),
+            played(episode("a2", "a", Some(20))),
+            episode("a3", "a", Some(30)),
+        ];
+        let p = playlist(
+            "p",
+            vec![show("a")],
+            vec![
+                not_played_filter(),
+                PlaylistRule::SortByAge {
+                    direction: SortDirection::Asc,
+                },
+            ],
+        );
+        (library(vec![p.clone()], &[("a", eps)]), p)
+    }
+
+    #[test]
+    fn the_anchored_episode_keeps_its_place_against_a_status_filter() {
+        let (lib, p) = playing_a2();
+        // Without the anchor the played episode has left the list.
+        assert_eq!(ids(resolve(&lib, "p")), ["a1", "a3"]);
+        // With it, a2 is still in its place, so what follows it is a3.
+        let anchor = anchor_for("a2", &[pair(&p, 0)]);
+        assert_eq!(
+            ids(resolve_anchored(&lib, "p", Some(&anchor))),
+            ["a1", "a2", "a3"]
+        );
+    }
+
+    #[test]
+    fn the_anchor_holds_against_an_exclude_status_filter_too() {
+        let eps = vec![
+            episode("a1", "a", Some(10)),
+            played(episode("a2", "a", Some(20))),
+        ];
+        let p = playlist(
+            "p",
+            vec![show("a")],
+            vec![PlaylistRule::PlaybackStatus {
+                statuses: vec![PlaylistStatus::Played],
+                polarity: Polarity::Exclude,
+            }],
+        );
+        let anchor = anchor_for("a2", &[pair(&p, 0)]);
+        let lib = library(vec![p], &[("a", eps)]);
+        assert_eq!(ids(resolve(&lib, "p")), ["a1"]);
+        assert_eq!(
+            ids(resolve_anchored(&lib, "p", Some(&anchor))),
+            ["a2", "a1"]
+        );
+    }
+
+    #[test]
+    fn editing_a_status_filter_while_an_episode_plays_does_not_remove_it() {
+        // ADR-0049's example: E is playing, and the playlist is changed to "include Played".
+        let eps = vec![
+            episode("e", "a", Some(30)),
+            played(episode("x", "a", Some(20))),
+        ];
+        let p = playlist(
+            "p",
+            vec![show("a")],
+            vec![PlaylistRule::PlaybackStatus {
+                statuses: vec![PlaylistStatus::Played],
+                polarity: Polarity::Include,
+            }],
+        );
+        let anchor = anchor_for("e", &[pair(&p, 0)]);
+        let lib = library(vec![p], &[("a", eps)]);
+        assert_eq!(ids(resolve(&lib, "p")), ["x"]);
+        assert_eq!(ids(resolve_anchored(&lib, "p", Some(&anchor))), ["e", "x"]);
+    }
+
+    #[test]
+    fn the_anchor_does_not_hold_against_other_rules() {
+        // A title filter and a First N cut take the episode out, anchor or not.
+        let eps = vec![
+            episode("a1", "a", Some(10)),
+            played(episode("a2", "a", Some(20))),
+            episode("a3", "a", Some(30)),
+        ];
+        let by_title = playlist(
+            "title",
+            vec![show("a")],
+            vec![
+                not_played_filter(),
+                PlaylistRule::Title {
+                    text: "a2".to_string(),
+                    case_sensitive: false,
+                    polarity: Polarity::Exclude,
+                },
+            ],
+        );
+        let cut = playlist(
+            "cut",
+            vec![show("a")],
+            vec![
+                not_played_filter(),
+                PlaylistRule::FirstN {
+                    count: 1,
+                    polarity: Polarity::Include,
+                },
+            ],
+        );
+        let (a_title, a_cut) = (
+            anchor_for("a2", &[pair(&by_title, 0)]),
+            anchor_for("a2", &[pair(&cut, 0)]),
+        );
+        let lib = library(vec![by_title, cut], &[("a", eps)]);
+        assert_eq!(
+            ids(resolve_anchored(&lib, "title", Some(&a_title))),
+            ["a3", "a1"]
+        );
+        // The held episode counts as in the list at the status filter, so First N (newest
+        // first, the show's own order) keeps the newest, a3, and a2 is cut as any episode
+        // would be.
+        assert_eq!(ids(resolve_anchored(&lib, "cut", Some(&a_cut))), ["a3"]);
+    }
+
+    #[test]
+    fn only_the_anchored_copy_is_held_when_the_same_episode_occurs_twice() {
+        // Deduplicate off: a2 through the show entry and again through All shows.
+        let eps = vec![
+            episode("a1", "a", Some(10)),
+            played(episode("a2", "a", Some(20))),
+        ];
+        let p = playlist("p", vec![show("a"), all_shows()], vec![not_played_filter()]);
+        let (direct, via_all) = (pair(&p, 0), pair(&p, 1));
+        let lib = library(vec![p], &[("a", eps)]);
+
+        let held_direct = anchor_for("a2", std::slice::from_ref(&direct));
+        let got = routes(resolve_anchored(&lib, "p", Some(&held_direct)));
+        let a2: Vec<_> = got.iter().filter(|(id, _)| id == "a2").collect();
+        assert_eq!(a2.len(), 1);
+        assert_eq!(a2[0].1, vec![direct]);
+
+        let held_all = anchor_for("a2", std::slice::from_ref(&via_all));
+        let got = routes(resolve_anchored(&lib, "p", Some(&held_all)));
+        let a2: Vec<_> = got.iter().filter(|(id, _)| id == "a2").collect();
+        assert_eq!(a2.len(), 1);
+        assert_eq!(a2[0].1, vec![via_all]);
+    }
+
+    #[test]
+    fn a_status_filter_inside_an_included_playlist_holds_the_anchor_when_the_route_matches() {
+        let eps = vec![
+            episode("a1", "a", Some(10)),
+            played(episode("a2", "a", Some(20))),
+        ];
+        let inner = playlist("inner", vec![show("a")], vec![not_played_filter()]);
+        let outer = playlist("outer", vec![included("inner")], vec![]);
+        let (outer_inner, inner_a) = (pair(&outer, 0), pair(&inner, 0));
+        let lib = library(vec![inner, outer], &[("a", eps)]);
+
+        let anchor = anchor_for("a2", &[outer_inner, inner_a]);
+        assert_eq!(
+            ids(resolve_anchored(&lib, "outer", Some(&anchor))),
+            ["a2", "a1"]
+        );
+        assert_eq!(ids(resolve(&lib, "outer")), ["a1"]);
+    }
+
+    #[test]
+    fn an_anchor_reached_by_a_different_route_holds_nothing() {
+        let eps = vec![
+            episode("a1", "a", Some(10)),
+            played(episode("a2", "a", Some(20))),
+        ];
+        let inner = playlist("inner", vec![show("a")], vec![not_played_filter()]);
+        let outer = playlist("outer", vec![included("inner")], vec![]);
+        let inner_a = pair(&inner, 0);
+        let lib = library(vec![inner, outer], &[("a", eps)]);
+
+        // Right episode, right inner entry, but an outer entry that does not exist: the
+        // route that was playing is gone, so there is nothing to hold.
+        let wrong_outer = ("outer".to_string(), "no-such-entry".to_string());
+        let anchor = anchor_for("a2", &[wrong_outer, inner_a.clone()]);
+        assert_eq!(ids(resolve_anchored(&lib, "outer", Some(&anchor))), ["a1"]);
+
+        // A shorter route (as if played from `inner` itself) does not match the inner copy
+        // reached through `outer` either.
+        let from_inner = anchor_for("a2", &[inner_a]);
+        assert_eq!(
+            ids(resolve_anchored(&lib, "outer", Some(&from_inner))),
+            ["a1"]
+        );
+    }
+
+    #[test]
+    fn an_anchor_for_an_episode_that_is_not_there_changes_nothing() {
+        let (lib, p) = playing_a2();
+        let anchor = anchor_for("nope", &[pair(&p, 0)]);
+        assert_eq!(
+            ids(resolve_anchored(&lib, "p", Some(&anchor))),
+            ids(resolve(&lib, "p"))
+        );
+    }
+
+    #[test]
+    fn a_queue_step_on_the_route_is_left_out_of_the_anchor() {
+        let (lib, p) = playing_a2();
+        let step = pair(&p, 0);
+        let queued = PlaybackRoute::from_playlist_steps([step.clone()]).into_queued();
+        let anchor = Anchor::new("a2", &queued);
+        assert_eq!(anchor, anchor_for("a2", &[step]));
+        assert_eq!(
+            ids(resolve_anchored(&lib, "p", Some(&anchor))),
+            ["a1", "a2", "a3"]
+        );
+    }
+
+    #[test]
+    fn the_anchor_counts_the_longer_lists_it_leaves_for_the_later_rules() {
+        let (lib, p) = playing_a2();
+        let anchor = anchor_for("a2", &[pair(&p, 0)]);
+        // One playlist, one entry and three episodes make 5. Then the status filter works on
+        // 3 and the sort on what is left: 2 without the anchor, 3 with it, which is held.
+        assert!(resolve_with_bound(&lib, "p", 10).is_ok());
+        assert!(resolve_with_bound(&lib, "p", 9).is_err());
+        assert!(resolve_anchored_with_bound(&lib, "p", Some(&anchor), 11).is_ok());
+        assert!(resolve_anchored_with_bound(&lib, "p", Some(&anchor), 10).is_err());
     }
 
     /// Timing for the worst-case library in ADR-0053 (200 shows with 500 episodes each,
