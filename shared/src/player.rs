@@ -18,9 +18,11 @@
 //! The decision is made at the moments the listener *leaves* the episode, never as a
 //! side effect of saving progress:
 //!
-//! - the engine reaches the end of the file (natural completion);
-//! - they pause (explicitly) within the played tolerance of the end;
+//! - the engine reaches the end of the file (natural completion), or they scrub to the very end;
 //! - they start another episode while within the tolerance of the end.
+//!
+//! A pause is not leaving, even in the last seconds (ADR-0052): it saves the place and keeps the
+//! episode and its context, so Play resumes it.
 //!
 //! Periodic and background saves only ever record "in progress" and a position, so
 //! listening on through the last seconds with the screen locked is never cut short or
@@ -480,9 +482,11 @@ pub(crate) fn play(model: &mut Model) -> Cmd {
     }
 }
 
-/// An explicit pause (the pause button, the lock screen, headphone controls). Pausing
-/// within the played tolerance of the end finishes the episode; otherwise it saves the
-/// place.
+/// An explicit pause (the pause button, the lock screen, headphone controls). It saves the
+/// place and nothing else, wherever the episode is, the last seconds included: pausing near
+/// the end does not mark the episode played or clear its context, so Play resumes it and, from
+/// a playlist, carries on in the playlist (ADR-0052). An episode is marked played when it ends,
+/// or when the listener starts something else within the played tolerance (`leave_for_another`).
 pub(crate) fn pause(model: &mut Model) -> Cmd {
     let Some(active) = model.active_playback.as_mut() else {
         return Command::done();
@@ -494,10 +498,6 @@ pub(crate) fn pause(model: &mut Model) -> Cmd {
         return Command::done();
     }
     active.is_playing = false;
-    if in_tail(active) {
-        // `complete` stops the engine, which pauses it.
-        return complete(model);
-    }
     let session = active.session;
     player_op(session, PlayerOperation::Pause)
         .and(checkpoint(model))
