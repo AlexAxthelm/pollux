@@ -8,6 +8,7 @@ pub mod ffi;
 mod html;
 pub mod model;
 mod player;
+mod playlist_advance;
 pub mod playlist_resolver;
 mod playlists;
 pub mod settings;

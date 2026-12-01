@@ -39,6 +39,7 @@ use crate::domain::{DownloadStatus, Episode, EpisodeSource, PlaybackRoute, Playb
 use crate::effect::Effect;
 use crate::html::strip_html_preview;
 use crate::model::{ActivePlayback, Model};
+use crate::playlist_advance;
 use crate::settings::{resolve, ResolvedSettings};
 use crate::view_model::PlayerView;
 
@@ -186,6 +187,11 @@ fn in_tail(active: &ActivePlayback) -> bool {
 /// backgrounding and every `POSITION_CHECKPOINT_SECS` of playback. It never decides
 /// "played": see the module docs.
 fn checkpoint(model: &mut Model) -> Cmd {
+    // Waiting after a failed advance, the finished episode is already played and its context
+    // cleared. Saving it as in progress would undo both.
+    if model.advance_retry.is_some() {
+        return Command::done();
+    }
     let Some(active) = model.active_playback.as_mut() else {
         return Command::done();
     };
@@ -208,9 +214,12 @@ fn checkpoint(model: &mut Model) -> Cmd {
 }
 
 /// Finishes the active episode: marked played with its position reset, the saved
-/// context cleared, the engine stopped, and the player inactive. There is no
-/// auto-advance until playlists exist.
-fn complete(model: &mut Model) -> Cmd {
+/// context cleared, the engine stopped, and the player inactive. An episode played from a
+/// playlist moves on first (`playlist_advance`); one played from a show does not advance yet
+/// (ADR-0006 stands for shows), and this is where it ends.
+pub(crate) fn complete(model: &mut Model) -> Cmd {
+    model.advance = None;
+    model.advance_retry = None;
     let Some(active) = model.active_playback.take() else {
         return Command::done();
     };
@@ -219,6 +228,51 @@ fn complete(model: &mut Model) -> Cmd {
     persist_playback(&id, PlaybackStatus::Played, Some(0))
         .and(clear_play_context())
         .and(player_op(active.session, PlayerOperation::Stop))
+        .and(render())
+}
+
+/// The active episode reached its end (the engine reported it, or the listener scrubbed
+/// there). One played from a playlist moves on to what follows it; any other ends playback.
+fn finish(model: &mut Model) -> Cmd {
+    match playlist_advance::begin(model) {
+        Some(cmd) => cmd,
+        None => complete(model),
+    }
+}
+
+/// Marks the active episode played and lets it go, without stopping the engine or clearing the
+/// saved context: the next episode is about to replace both.
+pub(crate) fn settle_finished(model: &mut Model) -> Cmd {
+    let Some(active) = model.active_playback.take() else {
+        return Command::done();
+    };
+    let id = active.episode.id;
+    sync_episode_row(model, &id, &PlaybackStatus::Played, Some(0));
+    persist_playback(&id, PlaybackStatus::Played, Some(0))
+}
+
+/// A playlist episode finished and what follows it could not be worked out (ADR-0049, and
+/// "A failed resolution" in `playlists-playback`). The episode is completed as usual (played,
+/// position reset, saved context cleared, engine stopped), but the player stays on it, stopped
+/// and showing `message`, so that Play can try the resolution again. This waiting state is
+/// held in memory only: after a restart nothing is restored.
+pub(crate) fn wait_after_failed_advance(model: &mut Model, message: &str) -> Cmd {
+    let Some(active) = model.active_playback.as_mut() else {
+        return Command::done();
+    };
+    active.is_playing = false;
+    active.loaded = false;
+    active.resume_after_interruption = false;
+    active.error = Some(message.to_string());
+    active.episode.playback_status = PlaybackStatus::Played;
+    active.episode.playback_position_secs = Some(0);
+    // Nothing is saved for it any more, so no checkpoint retries a context save.
+    active.context_saved = true;
+    let (id, session) = (active.episode.id.clone(), active.session);
+    sync_episode_row(model, &id, &PlaybackStatus::Played, Some(0));
+    persist_playback(&id, PlaybackStatus::Played, Some(0))
+        .and(clear_play_context())
+        .and(player_op(session, PlayerOperation::Stop))
         .and(render())
 }
 
@@ -237,7 +291,7 @@ fn leave_for_another(model: &mut Model) -> Cmd {
 }
 
 /// Whether `session` is the current load's, i.e. the news is not stale.
-fn is_current(model: &Model, session: u32) -> bool {
+pub(crate) fn is_current(model: &Model, session: u32) -> bool {
     model
         .active_playback
         .as_ref()
@@ -306,6 +360,9 @@ pub(crate) fn start_episode(
 ) -> Cmd {
     let episode_id = episode.id.clone();
     let episode_id = episode_id.as_str();
+    // Starting something ends any move-on in flight and any wait after a failed one.
+    model.advance = None;
+    model.advance_retry = None;
 
     // Whatever was playing keeps its place (or counts as played) before it's replaced.
     let outgoing = leave_for_another(model);
@@ -369,6 +426,11 @@ pub(crate) fn start_episode(
 
 /// Resumes the active episode, rewinding slightly for context.
 pub(crate) fn play(model: &mut Model) -> Cmd {
+    // After a failed move-on, Play tries the resolution again; the episode that finished is
+    // not played again.
+    if model.advance_retry.is_some() {
+        return playlist_advance::retry(model);
+    }
     if model.active_playback.as_ref().is_none_or(|a| a.is_playing) {
         return Command::done();
     }
@@ -495,6 +557,9 @@ pub(crate) fn toggle(model: &mut Model) -> Cmd {
 /// can't spill into another episode) or before the start. Seeking to the very end
 /// finishes the episode.
 pub(crate) fn seek_to(model: &mut Model, secs: u32) -> Cmd {
+    if model.advance_retry.is_some() {
+        return Command::done();
+    }
     let needs_load = model.active_playback.as_ref().is_some_and(|a| !a.loaded);
     let fresh = needs_load.then(|| next_session(model));
     let Some(active) = model.active_playback.as_mut() else {
@@ -505,7 +570,7 @@ pub(crate) fn seek_to(model: &mut Model, secs: u32) -> Cmd {
     // Skipping or scrubbing to the very end is finishing: decided here rather than left
     // to the engine, which only reports the end of the file while it is playing.
     if duration.is_some_and(|d| secs >= d) {
-        return complete(model);
+        return finish(model);
     }
     let target = duration.map_or(secs, |d| secs.min(d));
     active.position_secs = target;
@@ -589,7 +654,7 @@ pub(crate) fn on_ended(model: &mut Model, session: u32) -> Cmd {
     if !is_current(model, session) {
         return Command::done();
     }
-    complete(model)
+    finish(model)
 }
 
 /// Why the engine failed, as far as the shell can tell.

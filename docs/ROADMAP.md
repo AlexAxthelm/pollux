@@ -88,7 +88,7 @@ The core listening experience.
 - **Active playlist persistence**: restore on cold start
 
 *Status: the engine, player, mini-player and cold-start restore are built
-(subscription-as-playlist only, no auto-advance; see
+(built before playlists, so subscription-as-playlist only; playlist episodes now advance, shows do not yet; see
 [[ADR-0006 No auto-advance until playlists exist]]). See [[player]], [[mini-player]] and
 the ADRs in `docs/decisions/` (ADR-0001 to ADR-0013).*
 

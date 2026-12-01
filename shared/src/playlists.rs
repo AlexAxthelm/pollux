@@ -115,7 +115,7 @@ pub(crate) fn summaries(model: &Model) -> Vec<PlaylistSummary> {
 }
 
 /// The subscription ids in the library's order, as the library lists them (by title).
-fn library_order(model: &Model) -> Vec<String> {
+pub(crate) fn library_order(model: &Model) -> Vec<String> {
     let mut shows: Vec<&Subscription> = model.subscriptions.iter().collect();
     shows.sort_by_cached_key(|s| s.title.to_lowercase());
     shows.into_iter().map(|s| s.id.clone()).collect()

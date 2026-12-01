@@ -54,9 +54,10 @@ mini-player is visible immediately if something was playing when the app closed.
 
 ## End of episode
 
-There is no auto-advance yet. At the end of an episode it is marked played and the
-player goes inactive (the mini-player disappears). "Next episode" arrives with
-playlists.
+At the end of an episode played from a **playlist**, the playlist is resolved again and the
+next episode plays ([[playlists-playback]], [[ADR-0049 Playback moves on to whatever follows the finished episode in the re-resolved playlist]]). There is no auto-advance yet for an
+episode played from a **show**: at its end it is marked played and the player goes inactive
+(the mini-player disappears), as [[ADR-0006 No auto-advance until playlists exist]] says.
 
 ## Unsubscribing from the playing show
 

@@ -29,7 +29,7 @@ How a playlist plays, and how one becomes the active playlist. The data model is
   than once, each time with its own settings route ([[ADR-0044 An episode's settings come from the context it is played from]])
 - A playlist with no rules applied includes all episodes from its sources
 
-**As built so far:** playing a playlist, or an episode in it, resolves it first and only then replaces the current playback; the failures and the empty playlist behave as below. A playlist episode that finishes still ends playback, because advancing is not built yet.
+**As built so far:** playing a playlist, or an episode in it, resolves it first and only then replaces the current playback; the failures and the empty playlist behave as below. A playlist episode that ends moves on to what follows it, and a failed resolution at that moment is the waiting state described below ([[playlists]], "As built"). Not built: "From the top", the queue, and a manual Next.
 
 **Playlist persistence:** the active playlist persists through fully closing the app, and becomes inactive when playback ends ([[ADR-0029 The active playlist is set by where playback started]]).
 
@@ -68,8 +68,8 @@ These are the operational rules around the active playlist. The choice of the ne
 
 ## Related
 
-- Until playlist playback is built the player does not auto-advance
-  ([[ADR-0006 No auto-advance until playlists exist]]); [[ADR-0049 Playback moves on to whatever follows the finished episode in the re-resolved playlist]] replaces that.
+- An episode played from a playlist moves on when it ends, as [[ADR-0049 Playback moves on to whatever follows the finished episode in the re-resolved playlist]] says. An episode played from a show does not yet
+  ([[ADR-0006 No auto-advance until playlists exist]], partly replaced).
 - Playback remembers what it was started from:
   [[ADR-0007 Playback source is separate from the episode's feed]].
 

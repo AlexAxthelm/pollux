@@ -177,6 +177,17 @@ impl Anchor {
             steps: route.origin().to_vec(),
         }
     }
+
+    /// Whether `occurrence` is the anchored one: the same episode, reached by the same route.
+    pub fn is_occurrence(&self, occurrence: &Occurrence<'_>) -> bool {
+        occurrence.episode.id == self.episode_id
+            && occurrence.route.len() == self.steps.len()
+            && occurrence
+                .route
+                .iter()
+                .zip(&self.steps)
+                .all(|(have, want)| step_is(want, have))
+    }
 }
 
 /// Resolves `playlist_id` against `library` with the standard work bound.

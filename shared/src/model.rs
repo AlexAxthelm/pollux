@@ -4,6 +4,7 @@ use crate::capabilities::player::MediaSource;
 use crate::domain::{
     Episode, EpisodeSortOrder, EpisodeSource, PlaybackRoute, Playlist, Subscription,
 };
+use crate::playlist_advance::{Advance, AdvanceRetry};
 use crate::playlists::{PendingPlaylistPlay, PlaylistNotice, UnreadablePlaylist};
 use crate::settings::{SettingChange, Settings, SettingsScope};
 use crate::theme::{ThemeId, ThemeMode};
@@ -27,6 +28,11 @@ pub struct Model {
     pub playlist_play: Option<PendingPlaylistPlay>,
     pub playlist_play_seq: u32,
     pub playlist_notice: Option<PlaylistNotice>,
+    // Moving on when a playlist episode ends (ADR-0049): `advance` is the resolution in flight,
+    // and `advance_retry` is the wait after one that failed, where Play tries again. Neither is
+    // saved. See `playlist_advance.rs`.
+    pub advance: Option<Advance>,
+    pub advance_retry: Option<AdvanceRetry>,
     pub loading: bool,
     pub error: Option<String>,
 

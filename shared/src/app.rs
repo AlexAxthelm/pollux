@@ -17,6 +17,7 @@ use crate::feed_parser::{now_unix, parse_feed};
 use crate::html::strip_html_preview;
 use crate::model::{DownloadProgress, Model, QueuedDownload};
 use crate::player;
+use crate::playlist_advance;
 use crate::playlists;
 use crate::settings::{self, SettingChange, SettingsScope};
 use crate::theme::{theme_view, ThemeId, ThemeMode};
@@ -715,6 +716,12 @@ impl App for Pollux {
             }
             Event::PlaylistEpisodeFetched { seq, result } => {
                 playlists::on_episode_fetched(model, seq, *result)
+            }
+            Event::AdvanceEpisodesRead { seq, result } => {
+                playlist_advance::on_episodes_read(model, seq, *result)
+            }
+            Event::AdvanceEpisodeFetched { seq, result } => {
+                playlist_advance::on_episode_fetched(model, seq, *result)
             }
             Event::RetrySettingsLoad => settings::retry_load(model),
             Event::SettingsLoaded(result) => {
@@ -1504,6 +1511,17 @@ pub enum Event {
     },
     /// The episode a playlist play chose, read whole, for the request numbered `seq`.
     PlaylistEpisodeFetched {
+        seq: u32,
+        result: Box<StorageResult>,
+    },
+    /// The episodes the playlist needs to move on from a finished episode, for the advance
+    /// numbered `seq` (ADR-0049).
+    AdvanceEpisodesRead {
+        seq: u32,
+        result: Box<StorageResult>,
+    },
+    /// The episode that follows the finished one, read whole, for the advance numbered `seq`.
+    AdvanceEpisodeFetched {
         seq: u32,
         result: Box<StorageResult>,
     },
