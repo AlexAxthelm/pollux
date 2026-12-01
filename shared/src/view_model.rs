@@ -91,10 +91,20 @@ pub struct LibraryView {
     pub playlists: Vec<PlaylistSummary>,
     /// Why the saved playlists could not be read, if they could not. Not retried yet.
     pub playlists_error: Option<String>,
+    /// Why the last request to play a playlist did not start, if it did not. The playlist it
+    /// is about is named so the shell can show it there. Cleared by the next request.
+    pub playlist_notice: Option<PlaylistNoticeView>,
     pub loading: bool,
     pub error: Option<String>,
     /// Any feed is queued for or being refreshed (drives the "Refresh all" button).
     pub refreshing: bool,
+}
+
+/// A playlist that could not be started, and why, in words ready to show.
+#[derive(Facet, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct PlaylistNoticeView {
+    pub playlist_id: String,
+    pub message: String,
 }
 
 /// One playlist as the library lists it.

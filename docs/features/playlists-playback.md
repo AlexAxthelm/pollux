@@ -29,6 +29,8 @@ How a playlist plays, and how one becomes the active playlist. The data model is
   than once, each time with its own settings route ([[ADR-0044 An episode's settings come from the context it is played from]])
 - A playlist with no rules applied includes all episodes from its sources
 
+**As built so far:** playing a playlist, or an episode in it, resolves it first and only then replaces the current playback; the failures and the empty playlist behave as below. A playlist episode that finishes still ends playback, because advancing is not built yet.
+
 **Playlist persistence:** the active playlist persists through fully closing the app, and becomes inactive when playback ends ([[ADR-0029 The active playlist is set by where playback started]]).
 
 ## Active playlist

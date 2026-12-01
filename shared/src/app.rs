@@ -705,6 +705,17 @@ impl App for Pollux {
             }
             Event::PlayContextLoaded(result) => player::on_context_loaded(model, *result),
             Event::PlaylistsLoaded(result) => playlists::on_loaded(model, *result),
+            Event::PlayFromPlaylist {
+                playlist_id,
+                episode_id,
+                route_json,
+            } => playlists::play_from_playlist(model, playlist_id, episode_id, route_json),
+            Event::PlaylistEpisodesRead { seq, result } => {
+                playlists::on_episodes_read(model, seq, *result)
+            }
+            Event::PlaylistEpisodeFetched { seq, result } => {
+                playlists::on_episode_fetched(model, seq, *result)
+            }
             Event::RetrySettingsLoad => settings::retry_load(model),
             Event::SettingsLoaded(result) => {
                 let mut cmd = settings::on_loaded(model, *result);
@@ -762,6 +773,7 @@ impl App for Pollux {
                 refreshing: model.refreshing.is_some() || !model.refresh_queue.is_empty(),
                 playlists: playlists::summaries(model),
                 playlists_error: model.playlists_error.clone(),
+                playlist_notice: playlists::notice_view(model),
             },
             subscription_detail: build_subscription_detail(model),
             player: player::player_view(model),
@@ -781,6 +793,7 @@ fn waits_for_settings(event: &Event) -> bool {
     matches!(
         event,
         Event::PlayEpisode(_)
+            | Event::PlayFromPlaylist { .. }
             | Event::Play
             | Event::Pause
             | Event::TogglePlay
@@ -1473,6 +1486,27 @@ pub enum Event {
     SettingsLoaded(Box<StorageResult>),
     /// Every playlist the user has saved, loaded at launch.
     PlaylistsLoaded(Box<StorageResult>),
+    /// The listener pressed play on a playlist, or on an episode in it. `episode_id` is the
+    /// episode to start with (`None` for the playlist's own play control, which starts at the
+    /// first). `route_json` is the route of the row they pressed, exactly as the playlist view
+    /// gave it, so that with Deduplicate off the right copy is started (ADR-0056); without it
+    /// the first copy of the episode is. The playlist is resolved first, and nothing changes
+    /// if it cannot be.
+    PlayFromPlaylist {
+        playlist_id: String,
+        episode_id: Option<String>,
+        route_json: Option<String>,
+    },
+    /// The episodes the playlist needed to be resolved, for the request numbered `seq`.
+    PlaylistEpisodesRead {
+        seq: u32,
+        result: Box<StorageResult>,
+    },
+    /// The episode a playlist play chose, read whole, for the request numbered `seq`.
+    PlaylistEpisodeFetched {
+        seq: u32,
+        result: Box<StorageResult>,
+    },
     /// The app came to the foreground: if the launch read of the saved settings failed, read
     /// them again. Does nothing once a read has succeeded or while one is in flight.
     RetrySettingsLoad,

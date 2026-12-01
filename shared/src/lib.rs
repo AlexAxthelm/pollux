@@ -22,7 +22,8 @@ pub use domain::*;
 pub use settings::{SavedSettings, SettingChange, SettingsScope};
 pub use theme::{Base16Palette, ThemeId, ThemeMode, ThemeView};
 pub use view_model::{
-    LibraryView, PlaylistSummary, SettingValue, SettingsView, SubscriptionSummary, ViewModel,
+    LibraryView, PlaylistNoticeView, PlaylistSummary, SettingValue, SettingsView,
+    SubscriptionSummary, ViewModel,
 };
 
 #[cfg(feature = "uniffi")]

@@ -4,7 +4,7 @@ use crate::capabilities::player::MediaSource;
 use crate::domain::{
     Episode, EpisodeSortOrder, EpisodeSource, PlaybackRoute, Playlist, Subscription,
 };
-use crate::playlists::UnreadablePlaylist;
+use crate::playlists::{PendingPlaylistPlay, PlaylistNotice, UnreadablePlaylist};
 use crate::settings::{SettingChange, Settings, SettingsScope};
 use crate::theme::{ThemeId, ThemeMode};
 use crate::view_model::DownloadNotice;
@@ -20,6 +20,13 @@ pub struct Model {
     pub unreadable_playlists: Vec<UnreadablePlaylist>,
     pub playlists_loaded: bool,
     pub playlists_error: Option<String>,
+    // Starting playback from a playlist takes two reads (the episodes to resolve, then the
+    // chosen episode), so the request waits here between them. `playlist_play_seq` numbers the
+    // requests, and an answer to any but the latest is dropped. A request that cannot start
+    // leaves its reason in `playlist_notice`, and whatever was playing is left alone.
+    pub playlist_play: Option<PendingPlaylistPlay>,
+    pub playlist_play_seq: u32,
+    pub playlist_notice: Option<PlaylistNotice>,
     pub loading: bool,
     pub error: Option<String>,
 

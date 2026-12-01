@@ -272,19 +272,45 @@ pub(crate) fn play_episode(model: &mut Model, episode_id: &str) -> Cmd {
     let Some(episode) = model.episodes.iter().find(|e| e.id == episode_id).cloned() else {
         return render();
     };
+    // Started from this episode's feed: a feed's episode list is where this event starts
+    // playback. (A playlist starts it through `playlists::play_from_playlist`.)
+    let source = EpisodeSource::Subscription {
+        id: episode.subscription_id.clone(),
+    };
+    // Played from a show, so it passed through no playlist.
+    start_episode(model, episode, source, PlaybackRoute::default())
+}
+
+/// Whether the active episode is this occurrence: the same episode, started from the same
+/// source by the same route (a queue step at the head is not part of it, ADR-0054). Pressing
+/// play on it resumes it; anything else starts something new.
+pub(crate) fn is_active_occurrence(
+    model: &Model,
+    episode_id: &str,
+    source: &EpisodeSource,
+    route: &PlaybackRoute,
+) -> bool {
+    model.active_playback.as_ref().is_some_and(|a| {
+        a.episode.id == episode_id && a.source == *source && a.route.origin() == route.origin()
+    })
+}
+
+/// Starts `episode` from `source`, reached by `route`: settles whatever was playing, loads the
+/// episode, and saves the context a relaunch restores. The one place playback starts, whether
+/// from a show or a playlist.
+pub(crate) fn start_episode(
+    model: &mut Model,
+    episode: Episode,
+    source: EpisodeSource,
+    route: PlaybackRoute,
+) -> Cmd {
+    let episode_id = episode.id.clone();
+    let episode_id = episode_id.as_str();
 
     // Whatever was playing keeps its place (or counts as played) before it's replaced.
     let outgoing = leave_for_another(model);
 
     let media = source_for(&episode);
-    // Started from this episode's feed. When playlists exist the view that initiated
-    // playback decides (the event will carry the source); until then a feed's episode
-    // list is the only place playback starts.
-    let source = EpisodeSource::Subscription {
-        id: episode.subscription_id.clone(),
-    };
-    // Played from a show, so it passed through no playlist.
-    let route = PlaybackRoute::default();
     // A played episode restarts from the top; otherwise resume with the usual rewind.
     let saved = match episode.playback_status {
         PlaybackStatus::Played => 0,

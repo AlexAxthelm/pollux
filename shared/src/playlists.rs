@@ -1,14 +1,25 @@
 //! The playlists the user has made, as the core holds them: read at launch, kept in the
-//! model, and listed in the view. Resolving them into episodes (`playlist_resolver`) and
-//! playing them come later; this only gets the definitions in.
+//! model, and listed in the view, and the start of playback from one.
+//!
+//! # Starting playback from a playlist
+//!
+//! A playlist is resolved before anything changes (ADR-0029, `playlists-playback`), and
+//! resolving needs episodes the core does not hold (ADR-0056), so a start is a short chain:
+//! read the episodes the playlist reaches, resolve, pick the occurrence, read that episode
+//! whole, then start it. Each step can fail or be overtaken by a newer request, and until the
+//! last one succeeds whatever was playing is left alone.
+
+use std::collections::HashMap;
 
 use crux_core::{render::render, Command};
 
 use crate::capabilities::storage::{StorageOperation, StorageResult};
-use crate::domain::Playlist;
+use crate::domain::{EpisodeSource, PlaybackRoute, Playlist, Subscription};
 use crate::effect::Effect;
 use crate::model::Model;
-use crate::view_model::PlaylistSummary;
+use crate::player;
+use crate::playlist_resolver::{required_shows, resolve, Library};
+use crate::view_model::{PlaylistNoticeView, PlaylistSummary};
 use crate::Event;
 
 type Cmd = Command<Effect, Event>;
@@ -20,6 +31,39 @@ type Cmd = Command<Effect, Event>;
 pub struct UnreadablePlaylist {
     pub id: String,
     pub name: String,
+}
+
+/// Why a request to play a playlist did not start anything.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlaylistNoticeKind {
+    /// The playlist could not be resolved or read: the work bound or the nesting limit was
+    /// passed, a storage read failed, or it is not a playlist this build can read.
+    CouldNotLoad,
+    /// It resolved to nothing. An empty playlist is valid, but there is nothing to play.
+    Empty,
+    /// The episode that was pressed is no longer in the playlist (it changed since the view
+    /// was drawn).
+    EpisodeNotInPlaylist,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlaylistNotice {
+    pub playlist_id: String,
+    pub kind: PlaylistNoticeKind,
+}
+
+/// A request to play a playlist, between its two reads.
+#[derive(Clone, Debug)]
+pub struct PendingPlaylistPlay {
+    pub seq: u32,
+    pub playlist_id: String,
+    /// The episode pressed, or `None` to start at the first.
+    pub episode_id: Option<String>,
+    /// The route of the row pressed, if the shell sent a readable one.
+    pub route: Option<PlaybackRoute>,
+    /// Set once the playlist has been resolved: the occurrence to start, and the route it was
+    /// reached by.
+    pub chosen: Option<(String, PlaybackRoute)>,
 }
 
 /// Asks storage for every saved playlist. A metadata read, safe on a background launch.
@@ -68,6 +112,145 @@ pub(crate) fn summaries(model: &Model) -> Vec<PlaylistSummary> {
         readable: false,
     });
     readable.chain(unreadable).collect()
+}
+
+/// The subscription ids in the library's order, as the library lists them (by title).
+fn library_order(model: &Model) -> Vec<String> {
+    let mut shows: Vec<&Subscription> = model.subscriptions.iter().collect();
+    shows.sort_by_cached_key(|s| s.title.to_lowercase());
+    shows.into_iter().map(|s| s.id.clone()).collect()
+}
+
+/// The words for a notice, ready to show.
+pub(crate) fn notice_view(model: &Model) -> Option<PlaylistNoticeView> {
+    model.playlist_notice.as_ref().map(|n| PlaylistNoticeView {
+        playlist_id: n.playlist_id.clone(),
+        message: match n.kind {
+            PlaylistNoticeKind::CouldNotLoad => "This playlist could not be loaded",
+            PlaylistNoticeKind::Empty => "This playlist is empty",
+            PlaylistNoticeKind::EpisodeNotInPlaylist => {
+                "That episode is no longer in this playlist"
+            }
+        }
+        .to_string(),
+    })
+}
+
+/// Gives up on the pending request: nothing starts, and the reason is shown on the playlist.
+fn fail(model: &mut Model, playlist_id: String, kind: PlaylistNoticeKind) -> Cmd {
+    model.playlist_play = None;
+    model.playlist_notice = Some(PlaylistNotice { playlist_id, kind });
+    render()
+}
+
+/// The pending request, if `seq` is still the latest. An answer to an earlier request says
+/// nothing about this one.
+fn pending(model: &Model, seq: u32) -> Option<PendingPlaylistPlay> {
+    model.playlist_play.clone().filter(|p| p.seq == seq)
+}
+
+/// The listener pressed play on a playlist, or on an episode in it. Starts the chain; does
+/// nothing to the current playback yet.
+pub(crate) fn play_from_playlist(
+    model: &mut Model,
+    playlist_id: String,
+    episode_id: Option<String>,
+    route_json: Option<String>,
+) -> Cmd {
+    model.playlist_notice = None;
+    if !model.playlists.iter().any(|p| p.id == playlist_id) {
+        // Not a playlist this build holds: unknown, or one it could not read.
+        return fail(model, playlist_id, PlaylistNoticeKind::CouldNotLoad);
+    }
+    // A route that will not read is treated as not sent: the first copy of the episode starts.
+    let route = route_json
+        .and_then(|json| serde_json::from_str::<PlaybackRoute>(&json).ok())
+        .map(PlaybackRoute::into_origin);
+    model.playlist_play_seq += 1;
+    let seq = model.playlist_play_seq;
+    let graph: HashMap<String, Playlist> = model
+        .playlists
+        .iter()
+        .map(|p| (p.id.clone(), p.clone()))
+        .collect();
+    let subscription_ids = required_shows(&graph, &playlist_id).ids();
+    model.playlist_play = Some(PendingPlaylistPlay {
+        seq,
+        playlist_id,
+        episode_id,
+        route,
+        chosen: None,
+    });
+    Command::request_from_shell(StorageOperation::ListEpisodesForResolution { subscription_ids })
+        .then_send(move |result| Event::PlaylistEpisodesRead {
+            seq,
+            result: Box::new(result),
+        })
+        .and(render())
+}
+
+/// The episodes the playlist needs have arrived: resolve, pick the occurrence, and read it.
+pub(crate) fn on_episodes_read(model: &mut Model, seq: u32, result: StorageResult) -> Cmd {
+    let Some(request) = pending(model, seq) else {
+        return Command::done();
+    };
+    let StorageResult::ResolverEpisodes(rows) = result else {
+        return fail(model, request.playlist_id, PlaylistNoticeKind::CouldNotLoad);
+    };
+    let library = Library::from_rows(model.playlists.clone(), library_order(model), rows);
+    let Ok(list) = resolve(&library, &request.playlist_id) else {
+        return fail(model, request.playlist_id, PlaylistNoticeKind::CouldNotLoad);
+    };
+    if list.is_empty() {
+        return fail(model, request.playlist_id, PlaylistNoticeKind::Empty);
+    }
+    let chosen = match (&request.episode_id, &request.route) {
+        (None, _) => list.first(),
+        // The exact copy: the episode and the route of the row pressed.
+        (Some(id), Some(route)) => list
+            .iter()
+            .find(|o| o.episode.id == *id && o.playback_route().steps() == route.steps()),
+        // No usable route: the first copy of the episode.
+        (Some(id), None) => list.iter().find(|o| o.episode.id == *id),
+    };
+    let Some(chosen) = chosen else {
+        return fail(
+            model,
+            request.playlist_id,
+            PlaylistNoticeKind::EpisodeNotInPlaylist,
+        );
+    };
+    let (episode_id, route) = (chosen.episode.id.clone(), chosen.playback_route());
+    if let Some(pending) = model.playlist_play.as_mut() {
+        pending.chosen = Some((episode_id.clone(), route));
+    }
+    Command::request_from_shell(StorageOperation::GetEpisode { id: episode_id }).then_send(
+        move |result| Event::PlaylistEpisodeFetched {
+            seq,
+            result: Box::new(result),
+        },
+    )
+}
+
+/// The chosen episode has been read whole: start it, or resume it if it is already the one
+/// playing from this playlist by this route. This is where the previous playback is replaced.
+pub(crate) fn on_episode_fetched(model: &mut Model, seq: u32, result: StorageResult) -> Cmd {
+    let Some(request) = pending(model, seq) else {
+        return Command::done();
+    };
+    let (StorageResult::Episode(episode), Some((_, route))) = (result, request.chosen.clone())
+    else {
+        return fail(model, request.playlist_id, PlaylistNoticeKind::CouldNotLoad);
+    };
+    model.playlist_play = None;
+    model.playlist_notice = None;
+    let source = EpisodeSource::Playlist {
+        id: request.playlist_id,
+    };
+    if player::is_active_occurrence(model, &episode.id, &source, &route) {
+        return player::play(model).and(render());
+    }
+    player::start_episode(model, episode, source, route)
 }
 
 #[cfg(test)]
@@ -194,3 +377,6 @@ mod tests {
         assert_eq!(view(&model).library.playlists.len(), 1);
     }
 }
+
+#[cfg(test)]
+mod play_tests;
