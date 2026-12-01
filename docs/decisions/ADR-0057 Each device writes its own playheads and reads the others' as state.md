@@ -14,6 +14,7 @@ related:
   - "[[US-0088 Sync playback]]"
   - "[[US-0089 Sync per-device state]]"
   - "[[US-0092 Per-device playhead]]"
+  - "[[US-0270 Dismiss a resume offer]]"
 ---
 # Each device writes its own playheads and reads the others' as state
 
@@ -37,9 +38,21 @@ The playback-segment log ([[ADR-0055 Listening is recorded as an append-only log
 
 **Tapping "Resume from [device]"** starts the episode here at that position and makes it this device's playhead. It is a start of playback like any other. If this device does not know the episode yet it refreshes the show first. If the feed no longer has the episode, the offer is shown as unavailable and does nothing. If this device is not subscribed to the show the offer is not shown.
 
-**The offer is shown on the library home** for each other device's most recently written playhead, with the rest under a "more" menu, and an episode's page can show each device's playhead for it.
+**An offer is a playhead row from another device**, with its age shown ("3 days ago") from its write time. Device clocks are trusted: if one is wrong, an offer can be shown or hidden wrongly, and nothing here tries to correct for it.
 
-#needs-decision **When an offer is shown is still open.** The draft rules were that an offer is dropped when this device has already played past that point in the same episode, when the episode is now played on any device, and when the playhead is older than a cutoff (proposed: one day). Concerns raised in review: comparing positions drops a playhead you moved away from on purpose (you were at 60:00, restarted the episode on the phone, and the phone's 5:00 counts as behind); a one-day cutoff drops a Friday playhead before Monday; and the "more" menu may need to be exempt from any cutoff. Compare write times instead of positions? Show the age rather than cut off? To come back to.
+**Which offers exist.** For another device's row on an episode, compared with this device's own row for the same episode:
+
+1. If the other device wrote it **later** than this device wrote its own (or this device has none), it is a candidate for the library home. Positions do not decide this: if the listener went back on purpose, the later write still wins.
+2. If it was written **earlier** but its position is **ahead** of this device's, it is offered under "more" only.
+3. If it was written earlier and is not ahead, it is not offered.
+
+An offer is not shown at all when its position is within a few seconds of this device's, or when the episode was marked played after the row was written ([[ADR-0059 Played and starred are shared state on the episode row, with pending marks for episodes not yet seen]]). A row is current for as long as its device has not written a newer one, which is automatic, since a device replaces its own row.
+
+**Home and "more".** The library home shows one offer: the most recently written candidate from any device. Every other offer, from any device, is under "more", newest first. An episode's page can show each device's playhead for it.
+
+Example: the laptop was at 60:00 yesterday, then the listener restarted the episode on the phone and is at 5:00 now (rewind). On the phone, the laptop's 60:00 is an older write and ahead, so it is under "more" beside the phone's own place. On the laptop, the phone's 5:00 is the later write and is the home offer (the laptop's 60:00 would be available under "more").
+
+**Dismissing an offer** is wanted ([[US-0270 Dismiss a resume offer]]); how it works is for the UI design.
 
 ## Consequences
 
