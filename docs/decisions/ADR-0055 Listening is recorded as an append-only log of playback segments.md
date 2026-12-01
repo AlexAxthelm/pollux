@@ -1,6 +1,6 @@
 ---
 type: decision
-status: draft
+status: accepted
 feature:
   - "[[listening-stats]]"
   - "[[sync-playback]]"
@@ -36,7 +36,7 @@ Two reviews of the first draft of this note (and the discussion before them) nar
 
 ## Decision
 
-*Proposed, not decided.* Keep the state tables as the authoritative model for the library. Add one append-only table of **playback segments** in the same SQLite file, for listening statistics.
+Keep the state tables as the authoritative model for the library. Add one append-only table of **playback segments** in the same SQLite file, for listening statistics.
 
 **State stays state.** Playback position, playback status and flags stay on the episode row. The log is never read to resume an episode, to decide what is played, or to show another device's playhead. Playheads and shared marks are state of their own ([[ADR-0057 Each device writes its own playheads and reads the others' as state]], [[ADR-0059 Played and starred are shared state on the episode row, with pending marks for episodes not yet seen]]). The "listening events" that [[ADR-0054 Queued playback adds a queue step at the head of its route]] and [[listening-stats]] mention are these playback segments. The log is for statistics.
 

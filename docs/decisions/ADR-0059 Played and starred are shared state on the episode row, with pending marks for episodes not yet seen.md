@@ -1,6 +1,6 @@
 ---
 type: decision
-status: draft
+status: accepted
 feature:
   - "[[sync-playback]]"
   - "[[episode]]"
@@ -21,8 +21,6 @@ related:
 Whether an episode is played, and whether it is starred, are the listener's own marks and should be the same on every device. Position and download state are not: each device has its own ([[ADR-0057 Each device writes its own playheads and reads the others' as state]], [[ADR-0037 Audio files are re-downloaded on each device, not synced]]). A mark can also reach a device before the device has refreshed that episode's feed.
 
 ## Decision
-
-*Proposed, not decided.*
 
 **Played is a count.** An episode has a `play_count`, a whole number from 0, with the time it last changed and the device that changed it. Played means the count is above 0.
 

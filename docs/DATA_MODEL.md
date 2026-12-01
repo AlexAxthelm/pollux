@@ -84,7 +84,7 @@ need care:
 
 #### Played and starred are shared, position is not
 
-*Proposed* ([[ADR-0059 Played and starred are shared state on the episode row, with pending marks for episodes not yet seen]]): played is a count (`play_count`, above 0 means played) and starred stays a boolean, each with the time and device of its last change so two devices can be merged. The position (`playback_position_secs`) and download state are this device's own, and sync never changes the position. A mark for an episode not seen here yet waits in a pending-marks table. *Not built yet.*
+As decided in [[ADR-0059 Played and starred are shared state on the episode row, with pending marks for episodes not yet seen]]: played is a count (`play_count`, above 0 means played) and starred stays a boolean, each with the time and device of its last change so two devices can be merged. The position (`playback_position_secs`) and download state are this device's own, and sync never changes the position. A mark for an episode not seen here yet waits in a pending-marks table. *Not built yet.*
 
 #### Removed from the feed
 
@@ -187,8 +187,8 @@ so queued-versus-direct is derived from it and not stored separately
 ([[ADR-0054 Queued playback adds a queue step at the head of its route]]).
 An append-only log for [[listening-stats]]; position and played status stay on the
 episode. The segment in progress is kept in `play_context` and moved into the log
-when it closes. Shape and rules: [[ADR-0055 Listening is recorded as an append-only log of playback segments]]
-(draft); the keys it uses: [[ADR-0056 Logged and synced data is keyed by identities that agree across devices]].
+when it closes. Shape and rules: [[ADR-0055 Listening is recorded as an append-only log of playback segments]];
+the keys it uses: [[ADR-0056 Logged and synced data is keyed by identities that agree across devices]].
 *Not built yet.*
 
 ### DevicePlayhead
