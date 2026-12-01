@@ -194,7 +194,7 @@ when it closes. Shape and rules: [[ADR-0055 Listening is recorded as an append-o
 ### DevicePlayhead
 
 A device's position in one episode: the device id, the episode's keys, position,
-duration, titles as they were and when it was written. Each device writes only its
+duration, titles as they were, the origin route it was played from and when it was written. Each device writes only its
 own rows and reads the others'. Used for "Resume from [device]"
 ([[ADR-0057 Each device writes its own playheads and reads the others' as state]]). *Not built yet.*
 

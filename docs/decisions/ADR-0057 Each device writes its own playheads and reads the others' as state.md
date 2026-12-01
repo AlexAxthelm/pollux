@@ -11,6 +11,9 @@ related:
   - "[[ADR-0059 Played and starred are shared state on the episode row, with pending marks for episodes not yet seen]]"
   - "[[ADR-0002 Played is decided when the listener leaves an episode]]"
   - "[[ADR-0052 Pausing near the end does not mark an episode played]]"
+  - "[[ADR-0029 The active playlist is set by where playback started]]"
+  - "[[ADR-0044 An episode's settings come from the context it is played from]]"
+  - "[[ADR-0054 Queued playback adds a queue step at the head of its route]]"
   - "[[US-0088 Sync playback]]"
   - "[[US-0089 Sync per-device state]]"
   - "[[US-0092 Per-device playhead]]"
@@ -30,15 +33,15 @@ The playback-segment log ([[ADR-0055 Listening is recorded as an append-only log
 
 **Each device has its own playhead per episode.** The position on the episode row (and the saved play context) is this device's. Sync never overwrites it, and resuming here never depends on another device.
 
-**Each device publishes its playheads as state.** A table of playheads, one row per (device, episode), keyed by the device id and the episode's keys ([[ADR-0056 Logged and synced data is keyed by identities that agree across devices]]), holding the position, the episode's duration, titles as they were (so a row reads without the episode being known here) and when it was written. A device writes only its own rows, so two devices never conflict and merging is a copy. Rows are written on the position cadence ([[ADR-0005 Position persistence cadence and resume rewind]]); how often they actually travel is for the sync design.
+**Each device publishes its playheads as state.** A table of playheads, one row per (device, episode), keyed by the device id and the episode's keys ([[ADR-0056 Logged and synced data is keyed by identities that agree across devices]]), holding the position, the episode's duration, titles as they were (so a row reads without the episode being known here), the **origin route** the episode was played from, and when it was written. The origin route is the route without any Queue step ([[ADR-0054 Queued playback adds a queue step at the head of its route]]), in the same log form as a playback segment ([[ADR-0055 Listening is recorded as an append-only log of playback segments]]): playlist and source-entry ids that are synced with the playlist, the show's key, and names as they were. A device writes only its own rows, so two devices never conflict and merging is a copy. Rows are written on the position cadence ([[ADR-0005 Position persistence cadence and resume rewind]]); how often they actually travel is for the sync design.
 
 **Freshness.** Each row has a revision number that its device raises on every write. A reader keeps the row with the higher revision, so a row delivered late never replaces a newer one.
 
-**Pruning and hiding.** Only the owning device deletes its rows: when the episode is played, and when a row has not changed for a long time (proposed: 90 days; #needs-decision). Everyone else hides, never deletes: a row is hidden when the episode was marked played after the row was written ([[ADR-0059 Played and starred are shared state on the episode row, with pending marks for episodes not yet seen]]), and when its device has been retired or not seen for a long time ([[ADR-0056 Logged and synced data is keyed by identities that agree across devices]]). An owner that is offline or gone cannot be relied on to prune.
+**Pruning and hiding.** Only the owning device deletes its rows: when the episode is played, and when a row has not changed for 90 days. Deleting the rows of devices that have disappeared for good (after 180 or 365 days) is future work. Everyone else hides, never deletes: a row is hidden when the episode was marked played after the row was written ([[ADR-0059 Played and starred are shared state on the episode row, with pending marks for episodes not yet seen]]), and when its device has been retired or not seen for a long time ([[ADR-0056 Logged and synced data is keyed by identities that agree across devices]]). An owner that is offline or gone cannot be relied on to prune.
 
-**Tapping "Resume from [device]"** starts the episode here at that position and makes it this device's playhead. It is a start of playback like any other. If this device does not know the episode yet it refreshes the show first. If the feed no longer has the episode, the offer is shown as unavailable and does nothing. If this device is not subscribed to the show the offer is not shown.
+**Tapping "Resume from [device]"** starts the episode here at that position and makes it this device's playhead. It is a start of playback like any other, and it follows the origin route in the row: if every playlist on the route exists here and the episode is in its resolved list, playback starts inside that playlist, with its settings, as if it had been started from it ([[ADR-0029 The active playlist is set by where playback started]], [[ADR-0044 An episode's settings come from the context it is played from]]). Otherwise the episode plays from its show. The queue is not carried. If this device does not know the episode yet it refreshes the show first. If the feed no longer has the episode, the offer is shown as unavailable and does nothing. If this device is not subscribed to the show the offer is not shown.
 
-**An offer is a playhead row from another device**, with its age shown ("3 days ago") from its write time. Device clocks are trusted: if one is wrong, an offer can be shown or hidden wrongly, and nothing here tries to correct for it.
+**An offer is a playhead row from another device.** It shows the episode, where it was played from, the position and its age from the write time, for example "Episode E, from: playlist P, 34:56, 3 days ago". The origin is the playlist, or the show when there was no playlist. Device clocks are trusted: if one is wrong, an offer can be shown or hidden wrongly, and nothing here tries to correct for it.
 
 **Which offers exist.** For another device's row on an episode, compared with this device's own row for the same episode:
 
@@ -50,7 +53,7 @@ An offer is not shown at all when its position is within a few seconds of this d
 
 **Home and "more".** The library home shows one offer: the most recently written candidate from any device. Every other offer, from any device, is under "more", newest first. An episode's page can show each device's playhead for it.
 
-Example: the laptop was at 60:00 yesterday, then the listener restarted the episode on the phone and is at 5:00 now (rewind). On the phone, the laptop's 60:00 is an older write and ahead, so it is under "more" beside the phone's own place. On the laptop, the phone's 5:00 is the later write and is the home offer (the laptop's 60:00 would be available under "more").
+Example: the laptop was at 60:00 yesterday, then the listener restarted the episode on the phone and is at 5:00 now (a rewind). On the phone, the laptop's 60:00 is an older write and ahead, so it is under "more" beside the phone's own place. On the laptop, the phone's 5:00 is the later write and is the home offer. The laptop's own 60:00 is just its own place, shown as it always is, and is not an offer. #needs-decision (how the two places are best shown together is for the UI design)
 
 **Dismissing an offer** is wanted ([[US-0270 Dismiss a resume offer]]); how it works is for the UI design.
 
@@ -59,4 +62,7 @@ Example: the laptop was at 60:00 yesterday, then the listener restarted the epis
 - The `#needs-decision` in [[sync-playback]] is settled by this ADR once accepted. The three stories each describe part of it.
 - The playheads table is a later migration, added with sync (the baseline rule is in [[ADR-0056 Logged and synced data is keyed by identities that agree across devices]]); the episode row's position column is unchanged. Until sync exists there are no other devices' rows, and nothing here is built.
 - A playhead is only as fresh as the last time its device wrote and synced it, so a device that is killed or offline shows a slightly old position.
+- This device's own position is on the episode row and in its own playhead row, written in the same transaction. The playhead row exists to be sent to other devices and for the write-time comparison here, so other devices may lag a little behind, which is acceptable.
+- Rows are coalesced when they travel; they are not sent every 10 seconds. How is for the sync design.
+- An offer for a show this device is not subscribed to is hidden, so [[US-0089 Sync per-device state]] cannot show an episode from such a show.
 - Pausing or erasing listening history, if it is ever added ([[US-0266 Pause or erase my listening history]]), does not affect playheads.
