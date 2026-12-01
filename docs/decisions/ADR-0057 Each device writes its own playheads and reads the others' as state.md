@@ -1,6 +1,6 @@
 ---
 type: decision
-status: draft
+status: accepted
 feature:
   - "[[sync-playback]]"
   - "[[library-recommendations]]"
@@ -28,8 +28,6 @@ related:
 The playback-segment log ([[ADR-0055 Listening is recorded as an append-only log of playback segments]]) was considered as the source and set aside: state that the app needs to work should not depend on a log that is a record for statistics, and keeping them apart leaves room to pause or erase the log later without breaking resume.
 
 ## Decision
-
-*Proposed, not decided.*
 
 **Each device has its own playhead per episode.** The position on the episode row (and the saved play context) is this device's. Sync never overwrites it, and resuming here never depends on another device.
 
@@ -59,7 +57,7 @@ Example: the laptop was at 60:00 yesterday, then the listener restarted the epis
 
 ## Consequences
 
-- The `#needs-decision` in [[sync-playback]] is settled by this ADR once accepted. The three stories each describe part of it.
+- This ADR settles the question in [[sync-playback]] of whether the playhead is shared or per device. The three stories each describe part of it.
 - The playheads table is a later migration, added with sync (the baseline rule is in [[ADR-0056 Logged and synced data is keyed by identities that agree across devices]]); the episode row's position column is unchanged. Until sync exists there are no other devices' rows, and nothing here is built.
 - A playhead is only as fresh as the last time its device wrote and synced it, so a device that is killed or offline shows a slightly old position.
 - This device's own position is on the episode row and in its own playhead row, written in the same transaction. The playhead row exists to be sent to other devices and for the write-time comparison here, so other devices may lag a little behind, which is acceptable.

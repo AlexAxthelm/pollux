@@ -1,6 +1,6 @@
 ---
 type: decision
-status: draft
+status: accepted
 feature:
   - "[[sync]]"
   - "[[listening-stats]]"
@@ -22,8 +22,6 @@ What the schema already has: `subscriptions.feed_url` is unique, and an episode 
 
 ## Decision
 
-*Proposed, not decided.*
-
 **Keys.**
 
 - A show is identified, outside the device, by its `podcast:guid` when the feed has one, and otherwise by a hash of its normalised feed URL (scheme and host in lower case, no fragment, no trailing slash; the exact rules are written and tested when it is built). An episode is identified by its show's key and its `feed_guid`. The local UUID stays as the local row id for foreign keys and is never written to the log or synced.
@@ -36,7 +34,7 @@ What the schema already has: `subscriptions.feed_url` is unique, and an episode 
 
 **Row ids and time.** A log row has a time-sortable unique id (UUIDv7 or ULID), so a row that arrives twice is stored once. Times are UTC, with the offset recorded where days matter. Device clocks are not trusted to agree: ids give an approximate order, and the row's own start and end times are what statistics use.
 
-**Devices.** A reinstalled app is a new device with a new id. The old one stays in the device list until the listener retires it, or until it has not been seen for a long time (proposed: 90 days); readers then hide its playhead rows, and its statistics stay under its name. Deleting the rows of devices that have disappeared for good (after 180 or 365 days) is future work. #needs-decision
+**Devices.** A reinstalled app is a new device with a new id. The old one stays in the device list until the listener retires it, or until it has not been seen for a long time (proposed: 90 days); readers then hide its playhead rows, and its statistics stay under its name. Deleting the rows of devices that have disappeared for good (after 180 or 365 days) is future work.
 
 **Deletes.** Anything that syncs and can be deleted (an unsubscribe, a deleted playlist) leaves a tombstone: what was deleted, when, and by which device. For a subscription, the soft-delete time is the tombstone while the show is kept ([[subscription-soft-delete]]). At hard delete the subscription and its data are dropped, but a small tombstone (the show's key and the time) is kept for good, so a device that was offline for longer than the grace period cannot bring the show back. A subscribe, and a resubscribe, carries its time, and the later of the subscribe and the tombstone wins. See [[ADR-0060 Unsubscribing is soft, and a resubscribe within 30 days restores everything]]. Erasing listening history is deferred; when it is built it will need its own marker.
 

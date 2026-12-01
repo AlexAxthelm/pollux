@@ -188,8 +188,8 @@ so queued-versus-direct is derived from it and not stored separately
 An append-only log for [[listening-stats]]; position and played status stay on the
 episode. The segment in progress is kept in `play_context` and moved into the log
 when it closes. Shape and rules: [[ADR-0055 Listening is recorded as an append-only log of playback segments]]
-(draft); the keys it uses: [[ADR-0056 Logged and synced data is keyed by identities that agree across devices]]
-(draft). *Not built yet.*
+(draft); the keys it uses: [[ADR-0056 Logged and synced data is keyed by identities that agree across devices]].
+*Not built yet.*
 
 ### DevicePlayhead
 
