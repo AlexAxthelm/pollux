@@ -5,8 +5,8 @@ use crux_core::App;
 use super::*;
 use crate::capabilities::player::PlayerOperation;
 use crate::domain::{
-    DownloadStatus, Episode, PlaybackStatus, PlaylistRule, PlaylistSource, PlaylistSourceEntry,
-    PlaylistStatus, Polarity, ResolverEpisode, Subscription,
+    DownloadStatus, Episode, PlaybackStatus, Playlist, PlaylistRule, PlaylistSource,
+    PlaylistSourceEntry, PlaylistStatus, Polarity, ResolverEpisode, Subscription,
 };
 use crate::Pollux;
 
@@ -1170,4 +1170,141 @@ fn an_unreadable_route_still_holds_the_episode_against_a_status_filter() {
     let effects = read(&mut model, rows);
 
     assert_eq!(requests_episode(&effects).as_deref(), Some("a2"));
+}
+
+// --- the convenience playlists, through the real start and advance ---
+
+use crate::domain::{ALL_SUBSCRIPTIONS_ID, IN_PROGRESS_ID};
+
+fn press_system(model: &mut Model, id: &str, rows: Vec<ResolverEpisode>) -> Vec<Effect> {
+    send(
+        model,
+        Event::PlayFromPlaylist {
+            playlist_id: id.to_string(),
+            episode_id: None,
+            route_json: None,
+        },
+    );
+    let seq = model.playlist_play_seq;
+    send(
+        model,
+        Event::PlaylistEpisodesRead {
+            seq,
+            result: Box::new(StorageResult::ResolverEpisodes(rows)),
+        },
+    )
+}
+
+fn two_shows_rows() -> Vec<ResolverEpisode> {
+    vec![row("a1", "a", 10), row("b1", "b", 15), row("a2", "a", 20)]
+}
+
+#[test]
+fn all_subscriptions_reads_every_show_and_starts_with_the_newest_episode() {
+    let mut model = model_with(vec![]);
+    let effects = send(
+        &mut model,
+        Event::PlayFromPlaylist {
+            playlist_id: ALL_SUBSCRIPTIONS_ID.into(),
+            episode_id: None,
+            route_json: None,
+        },
+    );
+    // An All shows source needs every show.
+    assert_eq!(requests_read(&effects), Some(None));
+    let seq = model.playlist_play_seq;
+    let effects = send(
+        &mut model,
+        Event::PlaylistEpisodesRead {
+            seq,
+            result: Box::new(StorageResult::ResolverEpisodes(two_shows_rows())),
+        },
+    );
+    // Newest first across shows: a2 (20), then b1 (15), then a1 (10).
+    assert_eq!(requests_episode(&effects).as_deref(), Some("a2"));
+}
+
+#[test]
+fn an_episode_played_from_a_convenience_playlist_carries_its_fixed_route() {
+    let mut model = model_with(vec![]);
+    press_system(&mut model, ALL_SUBSCRIPTIONS_ID, two_shows_rows());
+    let seq = model.playlist_play_seq;
+    let effects = send(
+        &mut model,
+        Event::PlaylistEpisodeFetched {
+            seq,
+            result: Box::new(StorageResult::Episode(full("a2", "a"))),
+        },
+    );
+
+    let active = model.active_playback.as_ref().expect("a2 playing");
+    assert_eq!(
+        active.source,
+        EpisodeSource::Playlist {
+            id: ALL_SUBSCRIPTIONS_ID.into()
+        }
+    );
+    // The entry is the playlist's fixed one, so the route means the same after a restart.
+    let saved = storage_ops(&effects).into_iter().find_map(|op| match op {
+        StorageOperation::SavePlayContext { route_json, .. } => Some(route_json),
+        _ => None,
+    });
+    assert!(saved
+        .expect("the context is saved")
+        .contains("system:all-subscriptions:all-shows"));
+    // The player names it as it is.
+    let player = Pollux.view(&model).player.expect("a player");
+    assert_eq!(player.source_title, "All subscriptions");
+}
+
+#[test]
+fn all_subscriptions_goes_down_the_list_played_or_not() {
+    // "Next" is whatever follows the finished episode, played or not (playlists-convenience).
+    let mut model = model_with(vec![]);
+    press_system(&mut model, ALL_SUBSCRIPTIONS_ID, two_shows_rows());
+    let seq = model.playlist_play_seq;
+    send(
+        &mut model,
+        Event::PlaylistEpisodeFetched {
+            seq,
+            result: Box::new(StorageResult::Episode(full("a2", "a"))),
+        },
+    );
+    ended(&mut model);
+
+    // b1, the next one down, has already been played.
+    let mut rows = two_shows_rows();
+    rows[1].playback_status = PlaybackStatus::Played;
+    let effects = read(&mut model, rows);
+
+    assert_eq!(requests_episode(&effects).as_deref(), Some("b1"));
+}
+
+#[test]
+fn in_progress_lists_only_started_episodes_and_moves_on_through_them() {
+    let mut model = model_with(vec![]);
+    let mut rows = two_shows_rows();
+    rows[0].playback_status = PlaybackStatus::InProgress; // a1
+    rows[0].playback_position_secs = Some(40);
+    rows[2].playback_status = PlaybackStatus::InProgress; // a2
+    rows[2].playback_position_secs = Some(90);
+    // b1 has not been started, so it is not in the list.
+
+    let effects = press_system(&mut model, IN_PROGRESS_ID, rows.clone());
+    assert_eq!(requests_episode(&effects).as_deref(), Some("a2"));
+    let seq = model.playlist_play_seq;
+    send(
+        &mut model,
+        Event::PlaylistEpisodeFetched {
+            seq,
+            result: Box::new(StorageResult::Episode(full("a2", "a"))),
+        },
+    );
+    ended(&mut model);
+
+    // a2 has been marked played by the time the list is read: the anchor holds its place, and
+    // what follows is a1, skipping b1.
+    rows[2].playback_status = PlaybackStatus::Played;
+    let effects = read(&mut model, rows);
+    assert_eq!(requests_episode(&effects).as_deref(), Some("a1"));
 }

@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use crux_core::{render::render, Command};
 
 use crate::capabilities::storage::{StorageOperation, StorageResult};
-use crate::domain::{EpisodeSource, PlaybackRoute, Playlist, Subscription};
+use crate::domain::{system_playlists, EpisodeSource, PlaybackRoute, Playlist, Subscription};
 use crate::effect::Effect;
 use crate::model::Model;
 use crate::player;
@@ -97,21 +97,43 @@ pub(crate) fn on_loaded(model: &mut Model, result: StorageResult) -> Cmd {
     render()
 }
 
-/// The playlists as the library lists them: the readable ones in the order they were first
-/// saved, then the unreadable ones. (Putting them in an order of the user's own is a later
-/// feature.)
+/// Every playlist the core can resolve: the convenience playlists, built by the app, then the
+/// user's. The unreadable ones are in neither (they cannot be resolved).
+pub(crate) fn all_playlists(model: &Model) -> impl Iterator<Item = &Playlist> {
+    system_playlists().iter().chain(model.playlists.iter())
+}
+
+/// The playlist with this id, convenience or the user's.
+pub(crate) fn find_playlist<'a>(model: &'a Model, id: &str) -> Option<&'a Playlist> {
+    all_playlists(model).find(|p| p.id == id)
+}
+
+/// Every resolvable playlist by id, for walking a playlist's graph.
+pub(crate) fn playlist_graph(model: &Model) -> HashMap<String, Playlist> {
+    all_playlists(model)
+        .map(|p| (p.id.clone(), p.clone()))
+        .collect()
+}
+
+/// The playlists as the library lists them, in alphabetical order (case-insensitive, as the
+/// shows are; locale-aware collation is `library-ordering`). The convenience playlists are
+/// among them, flagged. Putting them in an order of the user's own is a later feature.
 pub(crate) fn summaries(model: &Model) -> Vec<PlaylistSummary> {
-    let readable = model.playlists.iter().map(|p| PlaylistSummary {
+    let readable = all_playlists(model).map(|p| PlaylistSummary {
         id: p.id.clone(),
         name: p.name.clone(),
+        system: p.is_system(),
         readable: true,
     });
     let unreadable = model.unreadable_playlists.iter().map(|p| PlaylistSummary {
         id: p.id.clone(),
         name: p.name.clone(),
+        system: false,
         readable: false,
     });
-    readable.chain(unreadable).collect()
+    let mut all: Vec<PlaylistSummary> = readable.chain(unreadable).collect();
+    all.sort_by_cached_key(|p| p.name.to_lowercase());
+    all
 }
 
 /// The subscription ids in the library's order, as the library lists them (by title).
@@ -170,7 +192,7 @@ pub(crate) fn play_from_playlist(
     if episode_id.is_none() && is_active {
         return player::play(model).and(render());
     }
-    if !model.playlists.iter().any(|p| p.id == playlist_id) {
+    if find_playlist(model, &playlist_id).is_none() {
         // Not a playlist this build holds: unknown, or one it could not read.
         return fail(model, playlist_id, PlaylistNoticeKind::CouldNotLoad);
     }
@@ -180,12 +202,7 @@ pub(crate) fn play_from_playlist(
         .map(PlaybackRoute::into_origin);
     model.playlist_play_seq += 1;
     let seq = model.playlist_play_seq;
-    let graph: HashMap<String, Playlist> = model
-        .playlists
-        .iter()
-        .map(|p| (p.id.clone(), p.clone()))
-        .collect();
-    let subscription_ids = required_shows(&graph, &playlist_id).ids();
+    let subscription_ids = required_shows(&playlist_graph(model), &playlist_id).ids();
     model.playlist_play = Some(PendingPlaylistPlay {
         seq,
         playlist_id,
@@ -209,7 +226,7 @@ pub(crate) fn on_episodes_read(model: &mut Model, seq: u32, result: StorageResul
     let StorageResult::ResolverEpisodes(rows) = result else {
         return fail(model, request.playlist_id, PlaylistNoticeKind::CouldNotLoad);
     };
-    let library = Library::from_rows(model.playlists.clone(), library_order(model), rows);
+    let library = Library::from_rows(all_playlists(model).cloned(), library_order(model), rows);
     let Ok(list) = resolve(&library, &request.playlist_id) else {
         return fail(model, request.playlist_id, PlaylistNoticeKind::CouldNotLoad);
     };
@@ -309,8 +326,20 @@ mod tests {
         assert!(asked, "expected a LoadAllPlaylists storage effect");
     }
 
+    /// What the library lists for the user's own playlists: name and whether it could be read.
+    /// The convenience playlists, which are always there, are left out.
+    fn listed_user_playlists(model: &Model) -> Vec<(String, bool)> {
+        view(model)
+            .library
+            .playlists
+            .into_iter()
+            .filter(|p| !p.system)
+            .map(|p| (p.name, p.readable))
+            .collect()
+    }
+
     #[test]
-    fn loaded_playlists_are_kept_and_listed() {
+    fn loaded_playlists_are_kept_and_listed_alphabetically() {
         let mut model = Model::default();
         let rows = vec![
             stored("a", "Morning", vec![rule_json(&PlaylistRule::Deduplicate)]),
@@ -323,15 +352,10 @@ mod tests {
         assert!(model.playlists_loaded);
         assert_eq!(model.playlists.len(), 2);
         assert_eq!(model.playlists[0].rules, vec![PlaylistRule::Deduplicate]);
-        let listed: Vec<(String, bool)> = view(&model)
-            .library
-            .playlists
-            .into_iter()
-            .map(|p| (p.name, p.readable))
-            .collect();
+        // Alphabetical, not the order they were saved in.
         assert_eq!(
-            listed,
-            [("Morning".to_string(), true), ("Commute".to_string(), true)]
+            listed_user_playlists(&model),
+            [("Commute".to_string(), true), ("Morning".to_string(), true)]
         );
     }
 
@@ -348,17 +372,11 @@ mod tests {
         );
         // Not in the model as a playlist, so nothing resolves or edits it.
         assert_eq!(model.playlists.len(), 1);
-        let listed: Vec<(String, bool)> = view(&model)
-            .library
-            .playlists
-            .into_iter()
-            .map(|p| (p.name, p.readable))
-            .collect();
         assert_eq!(
-            listed,
+            listed_user_playlists(&model),
             [
-                ("Morning".to_string(), true),
-                ("From the future".to_string(), false)
+                ("From the future".to_string(), false),
+                ("Morning".to_string(), true)
             ]
         );
     }
@@ -375,7 +393,8 @@ mod tests {
             view(&model).library.playlists_error.as_deref(),
             Some("db locked")
         );
-        assert!(view(&model).library.playlists.is_empty());
+        // The user's playlists are not known, but the convenience ones do not depend on storage.
+        assert!(listed_user_playlists(&model).is_empty());
     }
 
     #[test]
@@ -395,7 +414,58 @@ mod tests {
         );
         assert!(model.playlists_loaded);
         assert!(view(&model).library.playlists_error.is_none());
-        assert_eq!(view(&model).library.playlists.len(), 1);
+        assert_eq!(listed_user_playlists(&model).len(), 1);
+    }
+
+    // --- the convenience playlists ---
+
+    #[test]
+    fn the_convenience_playlists_are_listed_even_before_anything_has_loaded() {
+        let model = Model::default();
+        let listed: Vec<(String, bool, bool)> = view(&model)
+            .library
+            .playlists
+            .into_iter()
+            .map(|p| (p.name, p.system, p.readable))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("All subscriptions".to_string(), true, true),
+                ("In progress".to_string(), true, true)
+            ]
+        );
+    }
+
+    #[test]
+    fn the_convenience_playlists_sit_among_the_users_alphabetically() {
+        let mut model = Model::default();
+        let _ = Pollux.update(
+            Event::PlaylistsLoaded(Box::new(StorageResult::Playlists(vec![
+                stored("a", "Zebra", vec![]),
+                stored("b", "Beta", vec![]),
+            ]))),
+            &mut model,
+        );
+        let names: Vec<String> = view(&model)
+            .library
+            .playlists
+            .into_iter()
+            .map(|p| p.name)
+            .collect();
+        assert_eq!(names, ["All subscriptions", "Beta", "In progress", "Zebra"]);
+    }
+
+    #[test]
+    fn a_convenience_playlist_can_be_found_like_any_other() {
+        let model = Model::default();
+        for playlist in system_playlists() {
+            assert_eq!(
+                find_playlist(&model, &playlist.id).map(|p| p.name.as_str()),
+                Some(playlist.name.as_str())
+            );
+        }
+        assert!(find_playlist(&model, "nope").is_none());
     }
 }
 

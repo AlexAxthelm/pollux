@@ -112,6 +112,8 @@ pub struct PlaylistNoticeView {
 pub struct PlaylistSummary {
     pub id: String,
     pub name: String,
+    /// A convenience playlist: ready-made, with no config menu, and never edited or deleted.
+    pub system: bool,
     /// False for a playlist this build could not read (written by a newer build). It is
     /// listed so it is not silently missing, and the shell should not offer to play or edit
     /// it (ADR-0055, draft).

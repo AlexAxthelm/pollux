@@ -103,7 +103,7 @@ A query definition: an ordered list of sources (possibly none, which is an empty
 Produces an ordered Episode list at query time — it is not a stored list of
 episodes (apart from the hand-picked list below, which stores episode ids).
 
-One-to-many with PlaylistSource, PlaylistRule and PlaylistPin. A **system** playlist (a convenience playlist, [[playlists-convenience]]) is a real row with a fixed id from a reserved range, flagged as system (its app-defined source entries have fixed ids too); its sources and rules come from the app and are not stored, so the resolver reads a playlist's definition either from storage (a user playlist) or from the app (a system playlist).
+One-to-many with PlaylistSource, PlaylistRule and PlaylistPin. A **system** playlist (a convenience playlist, [[playlists-convenience]]) is a real row with a fixed id from a reserved range, flagged as system (its app-defined source entries have fixed ids too; as built the flag is the reserved range itself, `system:`, and the playlists are constructed in code, never stored); its sources and rules come from the app and are not stored, so the resolver reads a playlist's definition either from storage (a user playlist) or from the app (a system playlist).
 
 See also: [[GLOSSARY]] — Playlist.
 

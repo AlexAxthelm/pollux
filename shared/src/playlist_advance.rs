@@ -25,17 +25,15 @@
 //! Not built: "From the top", which chooses the successor differently (ADR-0049), and the
 //! queue that plays before the playlist resumes (ADR-0046).
 
-use std::collections::HashMap;
-
 use crux_core::Command;
 
 use crate::capabilities::storage::{StorageOperation, StorageResult};
-use crate::domain::{EpisodeSource, PlaybackRoute, PlaybackStatus, Playlist};
+use crate::domain::{EpisodeSource, PlaybackRoute, PlaybackStatus};
 use crate::effect::Effect;
 use crate::model::Model;
 use crate::player;
 use crate::playlist_resolver::{required_shows, resolve_anchored, Anchor, Library};
-use crate::playlists::library_order;
+use crate::playlists::{all_playlists, find_playlist, library_order, playlist_graph};
 use crate::Event;
 
 type Cmd = Command<Effect, Event>;
@@ -77,7 +75,7 @@ pub(crate) fn begin(model: &mut Model) -> Option<Cmd> {
     let playlist_id = id.clone();
     let anchor = Anchor::new(active.episode.id.clone(), &active.route);
     let session = active.session;
-    if !model.playlists.iter().any(|p| p.id == playlist_id) {
+    if find_playlist(model, &playlist_id).is_none() {
         // Deleted, so its playing episode has finished and playback ends. Before the playlists
         // have loaded at launch it is only unknown, so wait and let Play try again.
         if model.playlists_loaded {
@@ -96,7 +94,7 @@ pub(crate) fn retry(model: &mut Model) -> Cmd {
     let Some(session) = model.active_playback.as_ref().map(|a| a.session) else {
         return Command::done();
     };
-    if model.playlists_loaded && !model.playlists.iter().any(|p| p.id == retry.playlist_id) {
+    if model.playlists_loaded && find_playlist(model, &retry.playlist_id).is_none() {
         // Deleted while it waited: nothing to move on in.
         return player::complete(model);
     }
@@ -106,12 +104,7 @@ pub(crate) fn retry(model: &mut Model) -> Cmd {
 fn request(model: &mut Model, playlist_id: String, anchor: Anchor, session: u32) -> Cmd {
     model.playlist_play_seq += 1;
     let seq = model.playlist_play_seq;
-    let graph: HashMap<String, Playlist> = model
-        .playlists
-        .iter()
-        .map(|p| (p.id.clone(), p.clone()))
-        .collect();
-    let subscription_ids = required_shows(&graph, &playlist_id).ids();
+    let subscription_ids = required_shows(&playlist_graph(model), &playlist_id).ids();
     model.advance = Some(Advance {
         seq,
         session,
@@ -154,7 +147,7 @@ pub(crate) fn on_episodes_read(model: &mut Model, seq: u32, result: StorageResul
     let StorageResult::ResolverEpisodes(rows) = result else {
         return fail(model, advance.playlist_id, advance.anchor);
     };
-    let library = Library::from_rows(model.playlists.clone(), library_order(model), rows);
+    let library = Library::from_rows(all_playlists(model).cloned(), library_order(model), rows);
     let Ok(list) = resolve_anchored(&library, &advance.playlist_id, Some(&advance.anchor)) else {
         return fail(model, advance.playlist_id, advance.anchor);
     };

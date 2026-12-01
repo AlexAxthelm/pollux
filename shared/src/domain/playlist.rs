@@ -146,12 +146,24 @@ pub enum PlaylistError {
     /// playlist and the entry, so an id only has to be unique within its playlist, but
     /// it has to be that.
     DuplicateSourceEntryId(String),
+    /// A convenience playlist is built by the app and never stored.
+    SystemPlaylist,
 }
 
 impl Playlist {
+    /// A convenience playlist: built by the app, never stored, edited or deleted
+    /// (`system_playlists`). Told by its id being in the reserved range.
+    pub fn is_system(&self) -> bool {
+        super::system_playlists::is_system_id(&self.id)
+    }
+
     /// The shell's form of this playlist. Fails if two source entries share an id, so a
-    /// bad playlist is caught here and not as a constraint error from storage.
+    /// bad playlist is caught here and not as a constraint error from storage, and for a
+    /// convenience playlist, which is never stored.
     pub fn to_stored(&self) -> Result<StoredPlaylist, PlaylistError> {
+        if self.is_system() {
+            return Err(PlaylistError::SystemPlaylist);
+        }
         let mut seen = std::collections::HashSet::new();
         for entry in &self.sources {
             if !seen.insert(entry.id.as_str()) {
@@ -285,5 +297,14 @@ mod tests {
         copy.id = "copy".to_string();
         assert!(original.to_stored().is_ok());
         assert!(copy.to_stored().is_ok());
+    }
+
+    #[test]
+    fn a_convenience_playlist_cannot_be_stored() {
+        let system = crate::domain::system_playlists()[0].clone();
+        assert!(matches!(
+            system.to_stored(),
+            Err(PlaylistError::SystemPlaylist)
+        ));
     }
 }

@@ -929,10 +929,7 @@ pub(crate) fn player_view(model: &Model) -> Option<PlayerView> {
             .unwrap_or_default(),
         // A playlist is named as it is now. A deleted one will be named from the name saved
         // when the episode started; that is not built yet, so it is blank until then.
-        EpisodeSource::Playlist { id } => model
-            .playlists
-            .iter()
-            .find(|p| &p.id == id)
+        EpisodeSource::Playlist { id } => crate::playlists::find_playlist(model, id)
             .map(|p| p.name.clone())
             .or_else(|| {
                 model
