@@ -27,7 +27,7 @@ laptop)
 - [[ADR-0055 Listening is recorded as an append-only log of playback segments]] (draft)
 - [[ADR-0056 Logged and synced data is keyed by identities that agree across devices]] (draft)
 
-The paragraph above that suggests finding the playhead from this log is not followed: [[ADR-0055 Listening is recorded as an append-only log of playback segments]] keeps the log for statistics, and playheads are shared as state ([[ADR-0057 Each device writes its own playheads and reads the others' as state]], draft).
+#needs-decision The paragraph above that suggests finding the playhead from this log is not followed: [[ADR-0055 Listening is recorded as an append-only log of playback segments]] keeps the log for statistics, and playheads are shared as state ([[ADR-0057 Each device writes its own playheads and reads the others' as state]], draft).
 
 ## Not built yet
 
@@ -37,7 +37,7 @@ of listening, with speed, listened time, device, route and why it ended). Other 
 
 ## Playback source
 
-Listening events retain the playing episode's route, including a leading Queue
+Playback segments (the listening events) retain the playing episode's route, including a leading Queue
 step when it started from the queue ([[ADR-0054 Queued playback adds a queue step at the head of its route]]).
 "By source" groups listening time by the origin playlist or subscription.
 "Queued versus direct" is derived from the queue prefix, without a separately
@@ -45,7 +45,7 @@ stored flag. These dimensions can be combined to compare how a source was heard.
 The recorded route stays historical even after the queue entry is consumed or
 the source playlist changes.
 
-*Not built yet:* listening events, route attribution and statistics aggregation.
+*Not built yet:* playback segments, route attribution and statistics aggregation.
 
 ## User stories
 

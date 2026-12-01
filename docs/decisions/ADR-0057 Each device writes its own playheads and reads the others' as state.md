@@ -8,7 +8,7 @@ feature:
 related:
   - "[[ADR-0055 Listening is recorded as an append-only log of playback segments]]"
   - "[[ADR-0056 Logged and synced data is keyed by identities that agree across devices]]"
-  - "[[ADR-0059 Played and starred are shared state on the episode row, with placeholders for episodes not yet seen]]"
+  - "[[ADR-0059 Played and starred are shared state on the episode row, with pending marks for episodes not yet seen]]"
   - "[[ADR-0002 Played is decided when the listener leaves an episode]]"
   - "[[ADR-0052 Pausing near the end does not mark an episode played]]"
   - "[[US-0088 Sync playback]]"
@@ -31,19 +31,19 @@ The playback-segment log ([[ADR-0055 Listening is recorded as an append-only log
 
 **Each device publishes its playheads as state.** A table of playheads, one row per (device, episode), keyed by the device id and the episode's keys ([[ADR-0056 Logged and synced data is keyed by identities that agree across devices]]), holding the position, the episode's duration, titles as they were (so a row reads without the episode being known here) and when it was written. A device writes only its own rows, so two devices never conflict and merging is a copy. Rows are written on the position cadence ([[ADR-0005 Position persistence cadence and resume rewind]]); how often they actually travel is for the sync design.
 
-**Pruning.** A playhead row is dropped when its episode is played, and when it has not changed for a long time (proposed: 90 days). #needs-decision
+**Freshness.** Each row has a revision number that its device raises on every write. A reader keeps the row with the higher revision, so a row delivered late never replaces a newer one.
 
-**Tapping "Resume from [device]"** starts the episode here at that position and makes it this device's playhead. It is a start of playback like any other. If this device does not know the episode yet it refreshes the show first; if it is not subscribed to the show the offer is not shown.
+**Pruning and hiding.** Only the owning device deletes its rows: when the episode is played, and when a row has not changed for a long time (proposed: 90 days; #needs-decision). Everyone else hides, never deletes: a row is hidden when the episode was marked played after the row was written ([[ADR-0059 Played and starred are shared state on the episode row, with pending marks for episodes not yet seen]]), and when its device has been retired or not seen for a long time ([[ADR-0056 Logged and synced data is keyed by identities that agree across devices]]). An owner that is offline or gone cannot be relied on to prune.
 
-**The offer is shown on the library home** for each other device's most recently written playhead, with the rest under a "more" menu, and an episode's page can show each device's playhead for it. An offer is dropped when:
+**Tapping "Resume from [device]"** starts the episode here at that position and makes it this device's playhead. It is a start of playback like any other. If this device does not know the episode yet it refreshes the show first. If the feed no longer has the episode, the offer is shown as unavailable and does nothing. If this device is not subscribed to the show the offer is not shown.
 
-- this device has already played past that point in the same episode;
-- the episode is now played, on any device ([[ADR-0059 Played and starred are shared state on the episode row, with placeholders for episodes not yet seen]]);
-- the other device's playhead is stale (older than a cutoff, proposed as one day; #needs-decision).
+**The offer is shown on the library home** for each other device's most recently written playhead, with the rest under a "more" menu, and an episode's page can show each device's playhead for it.
+
+#needs-decision **When an offer is shown is still open.** The draft rules were that an offer is dropped when this device has already played past that point in the same episode, when the episode is now played on any device, and when the playhead is older than a cutoff (proposed: one day). Concerns raised in review: comparing positions drops a playhead you moved away from on purpose (you were at 60:00, restarted the episode on the phone, and the phone's 5:00 counts as behind); a one-day cutoff drops a Friday playhead before Monday; and the "more" menu may need to be exempt from any cutoff. Compare write times instead of positions? Show the age rather than cut off? To come back to.
 
 ## Consequences
 
 - The `#needs-decision` in [[sync-playback]] is settled by this ADR once accepted. The three stories each describe part of it.
-- A new table is added to the baseline or a later migration; the episode row's position column is unchanged. Until sync exists there are no other devices' rows, and nothing here is built.
+- The playheads table is a later migration, added with sync (the baseline rule is in [[ADR-0056 Logged and synced data is keyed by identities that agree across devices]]); the episode row's position column is unchanged. Until sync exists there are no other devices' rows, and nothing here is built.
 - A playhead is only as fresh as the last time its device wrote and synced it, so a device that is killed or offline shows a slightly old position.
 - Pausing or erasing listening history, if it is ever added ([[US-0266 Pause or erase my listening history]]), does not affect playheads.

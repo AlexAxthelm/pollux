@@ -74,7 +74,7 @@ need care:
 - `download_status` — an episode flagged `RemovedFromFeed` that reappears in the
   feed returns to `NotDownloaded`. Episodes that drop out of the feed are flagged
   only after being absent for 48 hours, and only if they are `NotDownloaded` or
-  `Failed`; see [[subscription-delisted-episodes]].
+  `Failed`; see [[subscription-delisted-episodes]]. #needs-decision [[ADR-0058 An episode that has left its feed is marked removed separately from its download state]] (draft) proposes to change both rules: removal becomes its own field, a downloaded episode can be marked removed, and a reappearing one keeps its download state.
 - `missing_since` — storage-only (the core never sees it): the unix time an
   episode was first missed by a refresh, or NULL while it is present. Every
   refresh with a non-empty feed starts a clock for each of the subscription's
@@ -84,7 +84,7 @@ need care:
 
 #### Played and starred are shared, position is not
 
-*Proposed* ([[ADR-0059 Played and starred are shared state on the episode row, with placeholders for episodes not yet seen]]): played and starred are shared across devices, each with a changed-at time on the row so two devices can be merged. The position (`playback_position_secs`) and download state are this device's own. *Not built yet.*
+*Proposed* ([[ADR-0059 Played and starred are shared state on the episode row, with pending marks for episodes not yet seen]]): played is a count (`play_count`, above 0 means played) and starred stays a boolean, each with the time and device of its last change so two devices can be merged. The position (`playback_position_secs`) and download state are this device's own, and sync never changes the position. A mark for an episode not seen here yet waits in a pending-marks table. *Not built yet.*
 
 #### Removed from the feed
 

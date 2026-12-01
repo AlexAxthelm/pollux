@@ -17,6 +17,8 @@ related:
   - "[[ADR-0046 Queued episodes play before the active playlist resumes]]"
   - "[[ADR-0037 Audio files are re-downloaded on each device, not synced]]"
   - "[[US-0145 Track listening]]"
+  - "[[US-0266 Pause or erase my listening history]]"
+  - "[[US-0268 See other app events in my listening statistics]]"
 ---
 # Listening is recorded as an append-only log of playback segments
 
@@ -36,35 +38,35 @@ Two reviews of the first draft of this note (and the discussion before them) nar
 
 *Proposed, not decided.* Keep the state tables as the authoritative model for the library. Add one append-only table of **playback segments** in the same SQLite file, for listening statistics.
 
-**State stays state.** Playback position, playback status and flags stay on the episode row. The log is never read to resume an episode, to decide what is played, or to show another device's playhead. Playheads and shared marks are state of their own ([[ADR-0057 Each device writes its own playheads and reads the others' as state]], [[ADR-0059 Played and starred are shared state on the episode row, with placeholders for episodes not yet seen]]). The log is for statistics.
+**State stays state.** Playback position, playback status and flags stay on the episode row. The log is never read to resume an episode, to decide what is played, or to show another device's playhead. Playheads and shared marks are state of their own ([[ADR-0057 Each device writes its own playheads and reads the others' as state]], [[ADR-0059 Played and starred are shared state on the episode row, with pending marks for episodes not yet seen]]). The "listening events" that [[ADR-0054 Queued playback adds a queue step at the head of its route]] and [[listening-stats]] mention are these playback segments. The log is for statistics.
 
 **A segment is one continuous stretch of listening to one episode.** It closes, and a new one opens if playback continues, when:
 
 - playback pauses or stops, with a reason;
 - the episode reaches its end, or another episode starts;
-- the playback speed changes, so a segment has one speed;
+- the playback speed changes, or the silence-trimming setting does, so a segment has one speed and one trimming setting;
 - the listener seeks or skips, since a jump is not listening;
 - the route changes (for example a queued episode starts, which adds the Queue step).
 
 A resume rewind ([[ADR-0005 Position persistence cadence and resume rewind]]) is not a jump: the next segment simply starts at the rewound position.
 
-**Reasons.** The reason a segment ended is one of: `paused` (by the listener), `seek`, `skip` (forward or back), `reached end`, `switched episode`, `speed changed`, `interrupted` (the system paused it: a call, unplugged headphones, another app), `error` ([[ADR-0011 Playback errors pause playback and retry on play]]) and `app killed`. "Reached end" follows [[GLOSSARY]]'s wording rather than "finished". The list is open; keep user pauses and system pauses apart so pause counts mean what they say.
+**Reasons.** The reason a segment ended is one of: `paused` (by the listener), `seek`, `skip` (forward or back), `reached end`, `switched episode`, `speed changed`, `setting changed` (silence trimming), `route changed`, `interrupted` (the system paused it: a call, unplugged headphones, another app), `error` ([[ADR-0011 Playback errors pause playback and retry on play]]) and `app killed`. "Reached end" follows [[GLOSSARY]]'s wording rather than "finished". The list is open; keep user pauses and system pauses apart so pause counts mean what they say.
 
 **What a segment records.**
 
-- The episode and show, by the keys that agree across devices ([[ADR-0056 Logged and synced data is keyed by identities that agree across devices]]), plus their titles as they were, so history still reads after the show is removed. There is no foreign key into the state tables.
+- The episode and show, by the keys that agree across devices ([[ADR-0056 Logged and synced data is keyed by identities that agree across devices]]), plus their titles as they were, so history still reads after the show is removed. There is no foreign key into the state tables. **No feed URL, and no secret, is written to the log**: only the keys.
 - The device, the start and end in UTC, and the device's UTC offset at the start, so days and years bucket in the listener's own time.
 - The start and end position in episode time, and the speed.
 - **Listened time**: the wall time the engine actually played, excluding paused time and buffering. This is measured, not taken from the difference between two positions or two clocks. Content covered is listened time × speed.
-- The silence-trimming setting in effect. Time saved by trimming needs the engine to report the audio it skipped; if it cannot, the saving by trimming is not measurable and [[US-0262 See time saved by speed and silence trimming]] only gets the speed part.
-- The route the episode was played from, as it was at the start, with names as they were then. When the episode came from the queue the route has a leading Queue step, and queued-versus-direct is derived from it, with no separate field ([[ADR-0054 Queued playback adds a queue step at the head of its route]]). The origin route, the route without that step, decides which settings applied ([[ADR-0044 An episode's settings come from the context it is played from]]) and is what "by source" statistics group on.
+- The silence-trimming setting, which holds for the whole segment. Time saved by trimming needs the engine to report the audio it skipped; if it cannot, the saving by trimming is not measurable and [[US-0262 See time saved by speed and silence trimming]] only gets the speed part.
+- The route the episode was played from, as it was at the start, with names as they were then. In the log the route has no local ids: a playlist step carries the playlist's id and its source entry's id (both synced with the playlist), and a subscription step carries the show's key. When the episode came from the queue the route has a leading Queue step, and queued-versus-direct is derived from it, with no separate field ([[ADR-0054 Queued playback adds a queue step at the head of its route]]). The origin route, the route without that step, decides which settings applied ([[ADR-0044 An episode's settings come from the context it is played from]]) and is what "by source" statistics group on.
 - The reason it ended.
 
-**The open segment lives in `play_context`.** The single-row `play_context` table (already written on the position cadence) gains the columns for the segment in progress: its start, start position, speed, route (with any Queue step), and the listened time so far. The cadence write updates them with the position, in the same transaction. When the segment closes, one row is inserted into the log and the open columns are cleared. So the log only ever has closed rows, is never updated, and has nothing to say about "open" when it syncs.
+**The open segment lives in `play_context`.** The single-row `play_context` table (already written on the position cadence) gains the columns for the segment in progress: its start, start position, speed, trimming setting, route (with any Queue step), the titles and names as they were at the start, the listened time so far, and the position and time of the last checkpoint. The cadence write updates them with the position, in the same transaction. When the segment closes, one row is inserted into the log and the open columns are cleared. So the log only ever has closed rows, is never updated, and has nothing to say about "open" when it syncs.
 
-**A killed app.** If `play_context` holds an open segment at launch, the app was killed. The segment is closed at its last update, with the reason `app killed`.
+**A killed app.** If `play_context` holds an open segment at launch, the app was killed. The segment is closed with the reason `app killed`, using the values persisted at the last checkpoint: its end position and time, and the names saved at the start. The launch time and any refreshed names are not used.
 
-**Short segments.** A segment with less than about 2 seconds of listened time is not written, so an accidental tap does not inflate the counts. The threshold is a proposal. #needs-decision
+**Short segments.** Every segment is written, however short, so a run of quick skips leaves a skip each in the log. Statistics apply the noise filter where it matters: time totals leave out segments under about 2 seconds of listened time, and counts of pauses, seeks and skips include them all. The threshold is for the statistics, not for writing.
 
 **Played is not recorded twice.** Whether an episode is played stays decided by [[ADR-0002 Played is decided when the listener leaves an episode]] as changed by [[ADR-0052 Pausing near the end does not mark an episode played]]. A segment that `reached end` is a fact about the segment. The segment row and the played status are written in the same transaction as the state change, so they cannot disagree.
 
@@ -84,4 +86,4 @@ A resume rewind ([[ADR-0005 Position persistence cadence and resume rewind]]) is
 - The write on the playback path is one extra column group on a row that is already written every 10s at most, and one insert when a segment closes. Measure it before building.
 - The log grows without bound, mostly by segments. Rolling old segments into per-day or per-show totals can be added later.
 - The log is the most personal data the app stores. Decide where it may sync before it does.
-- The log tables and the `play_context` columns are an ordinary additive migration, so they do not have to exist in the frozen 1.0 baseline.
+- The log tables and the `play_context` columns are an ordinary additive migration, so they do not have to exist in the frozen 1.0 baseline (the baseline rule is in [[ADR-0056 Logged and synced data is keyed by identities that agree across devices]]).

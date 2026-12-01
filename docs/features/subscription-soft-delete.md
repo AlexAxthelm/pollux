@@ -28,14 +28,8 @@ A "Delete now" button is available for users who want immediate hard deletion.
 
 ## Playlists, hand-picked episodes and pins
 
-**Decided:** resubscribing within the grace period restores the show as if the unsubscribe had not happened: its episodes with their played marks, stars and positions, its settings, and its place in playlists, including hand-picked members, source rows and pins, put back where they were. *Not built yet; this is for when soft-delete is built.*
+What a soft delete keeps, what happens to playlists, hand-picked episodes, pins and settings during the grace period, and what stays after a hard delete are in [[ADR-0060 Unsubscribing is soft, and a resubscribe within 30 days restores everything]] (draft). In short: a resubscribe in time restores everything, pins included. *Not built yet; this is for when soft-delete is built.*
 
-- The subscription is marked deleted (a nullable `deleted_at` time on the subscription row, which also serves as the sync tombstone, [[ADR-0056 Logged and synced data is keyed by identities that agree across devices]]) and nothing else is removed. Resubscribing to the same feed finds that row and clears the mark, instead of adding a new subscription.
-- During the 30 days the show counts as absent: its episodes are in no playlist (also not through the All shows source), and the hand-picked page and count skip its members. Playback of its episodes stops ([[US-0161 Stop on unsubscribe]]).
-- Its hand-picked members, pins, source rows and **settings** stay stored without effect. The planned unsubscribe deletes the settings in the same transaction ([[subscription-unsubscribe]]); with soft delete that moves to the hard delete.
-- At hard delete (30 days, or "Delete now") all of it is dropped, as the unsubscribe does today.
-- **Pin cleanup leaves alone the pins whose episodes belong to a soft-deleted show.** Cleanup removes a pin when no source provides its episode ([[ADR-0051 Pinned episodes are a per-playlist list that the Manual ordering sort uses]]), so without this, opening a playlist during the grace period would remove pins that the resubscribe is promised to restore.
-- The unsubscribe confirmation says that playlists stop using the show now, and that it comes back if the user resubscribes in time.
 - *Still to settle:* pending queue entries for the show's episodes ([[subscription-unsubscribe]]), kept or dropped during the grace period.
 
 ## User stories
