@@ -1,0 +1,310 @@
+use facet::Facet;
+use serde::{Deserialize, Serialize};
+
+/// A playlist: a query over an ordered list of sources, with one ordered stack of rules
+/// applied. It stores no episodes; `playlist_resolver::resolve` produces the list at query
+/// time. See `docs/DATA_MODEL.md` — Playlist, and ADR-0027.
+///
+/// Only the parts the resolver reads are here. Hand-picked episodes and pins are later
+/// (ADR-0042, ADR-0051).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Playlist {
+    pub id: String,
+    pub name: String,
+    /// In the order of the editor's Sources section; "by source" reads this order. No
+    /// sources is an empty playlist (ADR-0050).
+    pub sources: Vec<PlaylistSourceEntry>,
+    /// One ordered stack, applied top to bottom (ADR-0047).
+    pub rules: Vec<PlaylistRule>,
+}
+
+/// One entry in a playlist's Sources section: what it points at, and an id of its own.
+///
+/// The id is what a playback route names (ADR-0044, ADR-0054), not the target and not the
+/// position, so that reordering keeps the identity of the occurrence that is playing and
+/// removing a source and adding it again makes a new one. It is minted once, when the
+/// entry is added, and saved with the playlist from then on.
+///
+/// An id is unique within its playlist, not across playlists, because a route names both.
+/// So duplicating a playlist may copy its entries as they are, or mint new ids; either is
+/// valid. Only the editor mints ids (never the resolver or loading).
+#[derive(Facet, Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct PlaylistSourceEntry {
+    pub id: String,
+    pub source: PlaylistSource,
+}
+
+impl PlaylistSourceEntry {
+    /// A new entry for `source`, with a fresh id. Use this when the user adds a source;
+    /// keep the existing entry when one is only moved.
+    pub fn new(source: PlaylistSource) -> Self {
+        Self {
+            id: uuid::Uuid::new_v4().to_string(),
+            source,
+        }
+    }
+}
+
+#[derive(Facet, Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[repr(C)]
+pub enum PlaylistSource {
+    Subscription {
+        id: String,
+    },
+    Playlist {
+        id: String,
+    },
+    /// The convenience **All shows** source: every subscription, following the library
+    /// (ADR-0050). It counts as one source for each show in the per-source rules.
+    AllShows,
+}
+
+/// Whether a filter keeps what it matches or removes it (ADR-0043).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Polarity {
+    Include,
+    Exclude,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SortDirection {
+    Asc,
+    Desc,
+}
+
+/// Which end of a source's release dates "N per source" counts from.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgeEnd {
+    Newest,
+    Oldest,
+}
+
+/// The statuses the Playback status filter offers. Not the stored `PlaybackStatus`:
+/// these overlap, because **not played** means not marked played, started or not, and
+/// **in progress** is derived (not played, with the position not at the start).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlaylistStatus {
+    NotPlayed,
+    InProgress,
+    Played,
+}
+
+/// One row of the rule stack. Each rule is applied to the list the rules above it left
+/// (ADR-0047).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub enum PlaylistRule {
+    /// Keeps the first occurrence of each episode, in the order the list has at this
+    /// point. No polarity: it is on or off.
+    Deduplicate,
+    /// Include keeps the first `count` episodes of the list as it stands; exclude drops
+    /// them.
+    FirstN { count: u32, polarity: Polarity },
+    /// Keeps (or with exclude, drops) the `count` newest or oldest episodes of each source
+    /// by release time, undated last. An included playlist is one source; All shows is
+    /// one source per show (ADR-0050). The list keeps its order.
+    NPerSource {
+        count: u32,
+        direction: AgeEnd,
+        polarity: Polarity,
+    },
+    /// Matches episodes whose status is any of `statuses`.
+    PlaybackStatus {
+        statuses: Vec<PlaylistStatus>,
+        polarity: Polarity,
+    },
+    /// Matches episodes whose title contains `text`.
+    Title {
+        text: String,
+        case_sensitive: bool,
+        polarity: Polarity,
+    },
+    /// Chronological (`Asc`) or reverse (`Desc`) by release time. Undated episodes sort
+    /// last in both directions.
+    SortByAge { direction: SortDirection },
+    /// Groups episodes in the order of the Sources section; shows from All shows follow
+    /// the library's order.
+    SortBySource,
+}
+
+/// A playlist as the shell stores it: the name and the sources as typed values, the rules
+/// as one JSON string each, in stack order. The JSON is the core's and opaque to the shell
+/// (as in ADR-0045), so a new rule type or parameter needs no schema change and no Swift.
+#[derive(Facet, Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct StoredPlaylist {
+    pub id: String,
+    pub name: String,
+    pub sources: Vec<PlaylistSourceEntry>,
+    pub rules: Vec<String>,
+}
+
+/// Why a playlist could not be turned into its stored form.
+#[derive(Debug)]
+pub enum PlaylistError {
+    /// A rule could not be written as JSON.
+    Rule(serde_json::Error),
+    /// Two entries in the playlist's Sources section share an id. A route names the
+    /// playlist and the entry, so an id only has to be unique within its playlist, but
+    /// it has to be that.
+    DuplicateSourceEntryId(String),
+    /// A convenience playlist is built by the app and never stored.
+    SystemPlaylist,
+}
+
+impl Playlist {
+    /// A convenience playlist: built by the app, never stored, edited or deleted
+    /// (`system_playlists`). Told by its id being in the reserved range.
+    pub fn is_system(&self) -> bool {
+        super::system_playlists::is_system_id(&self.id)
+    }
+
+    /// The shell's form of this playlist. Fails if two source entries share an id, so a
+    /// bad playlist is caught here and not as a constraint error from storage, and for a
+    /// convenience playlist, which is never stored.
+    pub fn to_stored(&self) -> Result<StoredPlaylist, PlaylistError> {
+        if self.is_system() {
+            return Err(PlaylistError::SystemPlaylist);
+        }
+        let mut seen = std::collections::HashSet::new();
+        for entry in &self.sources {
+            if !seen.insert(entry.id.as_str()) {
+                return Err(PlaylistError::DuplicateSourceEntryId(entry.id.clone()));
+            }
+        }
+        Ok(StoredPlaylist {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            sources: self.sources.clone(),
+            rules: self
+                .rules
+                .iter()
+                .map(serde_json::to_string)
+                .collect::<Result<_, _>>()
+                .map_err(PlaylistError::Rule)?,
+        })
+    }
+
+    /// Fails if a rule's JSON is not one this build understands (for example one written
+    /// by a newer build); the caller decides what to do with such a playlist.
+    pub fn from_stored(stored: &StoredPlaylist) -> Result<Playlist, serde_json::Error> {
+        Ok(Playlist {
+            id: stored.id.clone(),
+            name: stored.name.clone(),
+            sources: stored.sources.clone(),
+            rules: stored
+                .rules
+                .iter()
+                .map(|json| serde_json::from_str(json))
+                .collect::<Result<_, _>>()?,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> Playlist {
+        Playlist {
+            id: "p".to_string(),
+            name: "Morning".to_string(),
+            sources: vec![
+                PlaylistSourceEntry::new(PlaylistSource::Subscription {
+                    id: "a".to_string(),
+                }),
+                PlaylistSourceEntry::new(PlaylistSource::Playlist {
+                    id: "q".to_string(),
+                }),
+                PlaylistSourceEntry::new(PlaylistSource::AllShows),
+            ],
+            rules: vec![
+                PlaylistRule::Deduplicate,
+                PlaylistRule::NPerSource {
+                    count: 2,
+                    direction: AgeEnd::Newest,
+                    polarity: Polarity::Exclude,
+                },
+                PlaylistRule::PlaybackStatus {
+                    statuses: vec![PlaylistStatus::NotPlayed, PlaylistStatus::InProgress],
+                    polarity: Polarity::Include,
+                },
+                PlaylistRule::Title {
+                    text: "news".to_string(),
+                    case_sensitive: false,
+                    polarity: Polarity::Include,
+                },
+                PlaylistRule::SortByAge {
+                    direction: SortDirection::Asc,
+                },
+                PlaylistRule::SortBySource,
+            ],
+        }
+    }
+
+    #[test]
+    fn a_playlist_survives_storing_and_loading() {
+        let playlist = sample();
+        let stored = playlist.to_stored().expect("rules should serialize");
+        assert_eq!(stored.rules.len(), playlist.rules.len());
+        let loaded = Playlist::from_stored(&stored).expect("rules should parse");
+        assert_eq!(loaded, playlist);
+    }
+
+    #[test]
+    fn a_rule_this_build_does_not_know_fails_to_load() {
+        let mut stored = sample().to_stored().expect("rules should serialize");
+        stored
+            .rules
+            .push(r#"{"ByMood":{"mood":"calm"}}"#.to_string());
+        assert!(Playlist::from_stored(&stored).is_err());
+    }
+
+    #[test]
+    fn each_new_entry_gets_its_own_id_even_for_the_same_source() {
+        let a = PlaylistSourceEntry::new(PlaylistSource::AllShows);
+        let b = PlaylistSourceEntry::new(PlaylistSource::AllShows);
+        assert_ne!(a.id, b.id);
+    }
+
+    #[test]
+    fn entry_ids_survive_storing_and_loading_and_a_reorder() {
+        let mut playlist = sample();
+        let ids: Vec<String> = playlist.sources.iter().map(|e| e.id.clone()).collect();
+        // Moving an entry keeps the entry itself, so the id goes with it.
+        playlist.sources.reverse();
+        let stored = playlist.to_stored().expect("rules should serialize");
+        let loaded = Playlist::from_stored(&stored).expect("rules should parse");
+        let loaded_ids: Vec<&str> = loaded.sources.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(
+            loaded_ids,
+            [ids[2].as_str(), ids[1].as_str(), ids[0].as_str()]
+        );
+    }
+
+    #[test]
+    fn two_entries_with_the_same_id_in_one_playlist_cannot_be_stored() {
+        let mut playlist = sample();
+        playlist.sources[1].id = playlist.sources[0].id.clone();
+        assert!(matches!(
+            playlist.to_stored(),
+            Err(PlaylistError::DuplicateSourceEntryId(_))
+        ));
+    }
+
+    #[test]
+    fn a_copy_of_a_playlist_may_keep_its_entry_ids() {
+        let original = sample();
+        let mut copy = original.clone();
+        copy.id = "copy".to_string();
+        assert!(original.to_stored().is_ok());
+        assert!(copy.to_stored().is_ok());
+    }
+
+    #[test]
+    fn a_convenience_playlist_cannot_be_stored() {
+        let system = crate::domain::system_playlists()[0].clone();
+        assert!(matches!(
+            system.to_stored(),
+            Err(PlaylistError::SystemPlaylist)
+        ));
+    }
+}

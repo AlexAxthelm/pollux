@@ -2,7 +2,10 @@ use crux_core::capability::Operation;
 use facet::Facet;
 use serde::{Deserialize, Serialize};
 
-use crate::domain::{DownloadStatus, Episode, EpisodeSource, PlaybackStatus, Subscription};
+use crate::domain::{
+    DownloadStatus, Episode, EpisodeSource, PlaybackStatus, ResolverEpisode, StoredPlaylist,
+    Subscription,
+};
 use crate::settings::{SavedSettings, SettingsScope};
 
 #[derive(Facet, Serialize, Deserialize, Clone, Debug)]
@@ -52,6 +55,9 @@ pub enum StorageOperation {
     SavePlayContext {
         episode_id: String,
         source: EpisodeSource,
+        /// The playback route as JSON, written and read by the core and opaque to the shell
+        /// (as the settings and the playlist rules are). `[]` when there is none.
+        route_json: String,
     },
     /// The playback last saved by `SavePlayContext`, as `PlayContext`, or `NotFound`.
     LoadPlayContext,
@@ -81,6 +87,22 @@ pub enum StorageOperation {
     /// Every saved settings document, as `StorageResult::AllSettings` (empty when nothing is
     /// saved). A subscription's document is removed with the subscription.
     LoadAllSettings,
+    /// Stores a playlist's whole definition, replacing what was there: the name, the
+    /// sources and the rule stack, in order, in one transaction.
+    SavePlaylist(StoredPlaylist),
+    /// Every saved playlist, as `StorageResult::Playlists`.
+    LoadAllPlaylists,
+    /// The slim rows of the episodes of these shows, or of every show when `None`, as
+    /// `StorageResult::ResolverEpisodes`, in no particular order. What resolving a playlist
+    /// reads (ADR-0056). Episodes removed from their feed are included.
+    ListEpisodesForResolution {
+        subscription_ids: Option<Vec<String>>,
+    },
+    /// Removes the playlist, its sources and rules, and it as a source of any other
+    /// playlist. Deleting a subscription likewise removes it as a source.
+    DeletePlaylist {
+        id: String,
+    },
 }
 
 #[derive(Facet, Serialize, Deserialize, Clone, Debug)]
@@ -95,12 +117,17 @@ pub enum StorageResult {
     PlayContext {
         episode: Episode,
         source: EpisodeSource,
+        route_json: String,
     },
     /// Answer to `UpdateRefreshState`: how many episodes that write flagged
     /// `RemovedFromFeed` (a 304 confirms pending absences; nothing else flags any).
     EpisodesRemoved(u64),
     /// Answer to `LoadAllSettings`: each level's saved JSON, exactly as it was saved.
     AllSettings(Vec<SavedSettings>),
+    /// Answer to `LoadAllPlaylists`.
+    Playlists(Vec<StoredPlaylist>),
+    /// Answer to `ListEpisodesForResolution`.
+    ResolverEpisodes(Vec<ResolverEpisode>),
     NotFound,
     Error(String),
 }

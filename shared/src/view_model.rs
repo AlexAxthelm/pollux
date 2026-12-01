@@ -87,10 +87,37 @@ pub struct PlayerView {
 #[derive(Facet, Serialize, Deserialize, Clone, Default)]
 pub struct LibraryView {
     pub subscriptions: Vec<SubscriptionSummary>,
+    /// The user's playlists, in the order they were first saved.
+    pub playlists: Vec<PlaylistSummary>,
+    /// Why the saved playlists could not be read, if they could not. Not retried yet.
+    pub playlists_error: Option<String>,
+    /// Why the last request to play a playlist did not start, if it did not. The playlist it
+    /// is about is named so the shell can show it there. Cleared by the next request.
+    pub playlist_notice: Option<PlaylistNoticeView>,
     pub loading: bool,
     pub error: Option<String>,
     /// Any feed is queued for or being refreshed (drives the "Refresh all" button).
     pub refreshing: bool,
+}
+
+/// A playlist that could not be started, and why, in words ready to show.
+#[derive(Facet, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct PlaylistNoticeView {
+    pub playlist_id: String,
+    pub message: String,
+}
+
+/// One playlist as the library lists it.
+#[derive(Facet, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct PlaylistSummary {
+    pub id: String,
+    pub name: String,
+    /// A convenience playlist: ready-made, with no config menu, and never edited or deleted.
+    pub system: bool,
+    /// False for a playlist this build could not read (written by a newer build). It is
+    /// listed so it is not silently missing, and the shell should not offer to play or edit
+    /// it (ADR-0055, draft).
+    pub readable: bool,
 }
 
 #[derive(Facet, Serialize, Deserialize, Clone)]

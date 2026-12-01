@@ -8,6 +8,9 @@ pub mod ffi;
 mod html;
 pub mod model;
 mod player;
+mod playlist_advance;
+pub mod playlist_resolver;
+mod playlists;
 pub mod settings;
 pub mod theme;
 pub mod view_model;
@@ -19,7 +22,10 @@ pub use crux_core::Core;
 pub use domain::*;
 pub use settings::{SavedSettings, SettingChange, SettingsScope};
 pub use theme::{Base16Palette, ThemeId, ThemeMode, ThemeView};
-pub use view_model::{LibraryView, SettingValue, SettingsView, SubscriptionSummary, ViewModel};
+pub use view_model::{
+    LibraryView, PlaylistNoticeView, PlaylistSummary, SettingValue, SettingsView,
+    SubscriptionSummary, ViewModel,
+};
 
 #[cfg(feature = "uniffi")]
 const _: () = assert!(

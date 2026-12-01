@@ -1,7 +1,11 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::capabilities::player::MediaSource;
-use crate::domain::{Episode, EpisodeSortOrder, EpisodeSource, Subscription};
+use crate::domain::{
+    Episode, EpisodeSortOrder, EpisodeSource, PlaybackRoute, Playlist, Subscription,
+};
+use crate::playlist_advance::{Advance, AdvanceRetry};
+use crate::playlists::{PendingPlaylistPlay, PlaylistNotice, UnreadablePlaylist};
 use crate::settings::{SettingChange, Settings, SettingsScope};
 use crate::theme::{ThemeId, ThemeMode};
 use crate::view_model::DownloadNotice;
@@ -9,6 +13,26 @@ use crate::view_model::DownloadNotice;
 #[derive(Default)]
 pub struct Model {
     pub subscriptions: Vec<Subscription>,
+    // The saved playlists, in the order they were first saved, and the ones this build could
+    // not read. Kept apart from the library `loading`/`error` like the settings are. Saving a
+    // playlist must wait for `playlists_loaded`, as saving settings does (US-0235), or a failed
+    // read could be overwritten by the next change.
+    pub playlists: Vec<Playlist>,
+    pub unreadable_playlists: Vec<UnreadablePlaylist>,
+    pub playlists_loaded: bool,
+    pub playlists_error: Option<String>,
+    // Starting playback from a playlist takes two reads (the episodes to resolve, then the
+    // chosen episode), so the request waits here between them. `playlist_play_seq` numbers the
+    // requests, and an answer to any but the latest is dropped. A request that cannot start
+    // leaves its reason in `playlist_notice`, and whatever was playing is left alone.
+    pub playlist_play: Option<PendingPlaylistPlay>,
+    pub playlist_play_seq: u32,
+    pub playlist_notice: Option<PlaylistNotice>,
+    // Moving on when a playlist episode ends (ADR-0049): `advance` is the resolution in flight,
+    // and `advance_retry` is the wait after one that failed, where Play tries again. Neither is
+    // saved. See `playlist_advance.rs`.
+    pub advance: Option<Advance>,
+    pub advance_retry: Option<AdvanceRetry>,
     pub loading: bool,
     pub error: Option<String>,
 
@@ -131,6 +155,10 @@ pub struct ActivePlayback {
     /// What playback was started from (a subscription today, a playlist later); named
     /// by the player's "From:" row and navigated back to from it.
     pub source: EpisodeSource,
+    /// How the episode was reached from that source: the playlists and source entries it came
+    /// through, optionally with a queue step at the head (ADR-0044, ADR-0054). Empty when it was
+    /// played from a show or the library. Fixed when the episode starts and restored with it.
+    pub route: PlaybackRoute,
     /// Whether the shell's engine currently has this episode loaded. False right after
     /// a cold-start restore (and after an error), so the next Play issues a `Load`.
     pub loaded: bool,

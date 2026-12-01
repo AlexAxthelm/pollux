@@ -74,29 +74,6 @@ fn an_in_progress_episode_is_still_restored() {
 }
 
 #[test]
-fn pausing_in_the_tail_finishes_the_episode_and_clears_the_player() {
-    let mut model = model_with(vec![episode("e1")]);
-    send(&mut model, Event::PlayEpisode("e1".into()));
-    tick(&mut model, 590);
-
-    let effects = send(&mut model, Event::Pause);
-
-    assert!(model.active_playback.is_none());
-    assert_eq!(model.episodes[0].playback_status, PlaybackStatus::Played);
-    assert_eq!(
-        checkpoints(&effects),
-        vec![(PlaybackStatus::Played, Some(0))]
-    );
-    assert!(storage_ops(&effects)
-        .iter()
-        .any(|op| matches!(op, StorageOperation::ClearPlayContext)));
-    assert!(matches!(
-        player_ops(&effects).as_slice(),
-        [PlayerOperation::Stop]
-    ));
-}
-
-#[test]
 fn pausing_before_the_tail_just_saves_the_place() {
     let mut model = model_with(vec![episode("e1")]);
     send(&mut model, Event::PlayEpisode("e1".into()));
@@ -624,4 +601,93 @@ fn an_unusable_stream_just_shows_the_error() {
     let view = view_player(&model);
     assert!(!view.is_playing);
     assert_eq!(view.error.as_deref(), Some("Invalid episode URL"));
+}
+
+// --- ADR-0052: pausing near the end does not finish the episode ---
+
+#[test]
+fn pausing_in_the_tail_saves_the_place_and_does_not_finish_the_episode() {
+    let mut model = model_with(vec![episode("e1")]);
+    send(&mut model, Event::PlayEpisode("e1".into()));
+    tick(&mut model, 595);
+
+    let effects = send(&mut model, Event::Pause);
+
+    // Still the active episode, paused at its place, in progress.
+    assert!(!active(&model).is_playing);
+    assert_eq!(active(&model).position_secs, 595);
+    assert_eq!(
+        checkpoints(&effects),
+        vec![(PlaybackStatus::InProgress, Some(595))]
+    );
+    assert_eq!(
+        model.episodes[0].playback_status,
+        PlaybackStatus::InProgress
+    );
+    // The saved context stays, so a relaunch restores it.
+    assert!(!storage_ops(&effects)
+        .iter()
+        .any(|op| matches!(op, StorageOperation::ClearPlayContext)));
+    assert!(player_ops(&effects)
+        .iter()
+        .any(|op| matches!(op, PlayerOperation::Pause)));
+    assert!(!player_ops(&effects)
+        .iter()
+        .any(|op| matches!(op, PlayerOperation::Stop)));
+}
+
+#[test]
+fn play_after_pausing_in_the_tail_resumes_the_same_episode() {
+    let mut model = model_with(vec![episode("e1")]);
+    send(&mut model, Event::PlayEpisode("e1".into()));
+    tick(&mut model, 595);
+    send(&mut model, Event::Pause);
+
+    let effects = send(&mut model, Event::Play);
+
+    assert!(active(&model).is_playing);
+    assert_eq!(active(&model).episode.id, "e1");
+    assert!(player_ops(&effects)
+        .iter()
+        .any(|op| matches!(op, PlayerOperation::Play)));
+    // It can still play out to its end, which is when it finishes.
+    let effects = send_ended(&mut model);
+    assert!(model.active_playback.is_none());
+    assert!(checkpoints(&effects).contains(&(PlaybackStatus::Played, Some(0))));
+}
+
+#[test]
+fn starting_another_episode_after_a_tail_pause_still_finishes_the_first() {
+    // ADR-0052 keeps the tolerance for this: the listener manually starts something else.
+    let mut model = model_with(vec![episode("e1"), episode("e2")]);
+    send(&mut model, Event::PlayEpisode("e1".into()));
+    tick(&mut model, 595);
+    send(&mut model, Event::Pause);
+
+    let effects = send(&mut model, Event::PlayEpisode("e2".into()));
+
+    assert!(checkpoints(&effects).contains(&(PlaybackStatus::Played, Some(0))));
+    assert_eq!(active(&model).episode.id, "e2");
+}
+
+#[test]
+fn pausing_a_playlist_episode_in_the_tail_keeps_its_playlist_and_does_not_move_on() {
+    let mut model = model_with(vec![episode("e1")]);
+    send(&mut model, Event::PlayEpisode("e1".into()));
+    if let Some(active) = model.active_playback.as_mut() {
+        active.source = EpisodeSource::Playlist { id: "p".into() };
+    }
+    tick(&mut model, 595);
+
+    let effects = send(&mut model, Event::Pause);
+
+    assert_eq!(
+        active(&model).source,
+        EpisodeSource::Playlist { id: "p".into() }
+    );
+    assert!(model.advance.is_none());
+    assert!(!storage_ops(&effects).iter().any(|op| matches!(
+        op,
+        StorageOperation::ListEpisodesForResolution { .. } | StorageOperation::ClearPlayContext
+    )));
 }

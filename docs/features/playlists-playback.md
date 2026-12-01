@@ -29,6 +29,8 @@ How a playlist plays, and how one becomes the active playlist. The data model is
   than once, each time with its own settings route ([[ADR-0044 An episode's settings come from the context it is played from]])
 - A playlist with no rules applied includes all episodes from its sources
 
+**As built so far:** playing a playlist, or an episode in it, resolves it first and only then replaces the current playback; the failures and the empty playlist behave as below. The play control of the active playlist resumes it (or retries a failed move-on), and an episode already playing is never loaded again when it is chosen from another context. A playlist episode that ends moves on to what follows it, and a failed resolution at that moment is the waiting state described below ([[playlists]], "As built"). Not built: "From the top", the queue, and a manual Next.
+
 **Playlist persistence:** the active playlist persists through fully closing the app, and becomes inactive when playback ends ([[ADR-0029 The active playlist is set by where playback started]]).
 
 ## Active playlist
@@ -44,7 +46,7 @@ changing it or its saved resume anchor. Pending entries retain their origin rout
 when one starts, its playback route gains a Queue step at the head. Settings still
 come from the origin, and the player shows that origin with a queued badge. The
 queue cannot be used as a playlist source. See [[ADR-0046 Queued episodes play before the active playlist resumes]]
-and [[ADR-0054 Queued playback adds a queue step at the head of its route]]. *Not built yet.*
+and [[ADR-0054 Queued playback adds a queue step at the head of its route]]. *Not built yet.* *As built so far:* the route type exists, with a head-only `Queue` step and `is_queued`, `origin`, `into_queued` and `into_origin`, and resolution returns routes without ever producing a Queue step ([[playlists]], "As built"); nothing plays from a queue yet.
 
 ## When playback ends, fails or is restored
 
@@ -59,10 +61,15 @@ These are the operational rules around the active playlist. The choice of the ne
   - **A restore still resumes the stored episode** with its stored context, as it does when its playlist has been deleted. The rule above applies when that episode finishes.
   - **The library's compact rows** show their counts as each resolution completes, without a loading screen ([[US-0238 The app opens straight into the library without a loading screen]]), and a playlist that fails shows a small error state on its row.
 
+## Future work
+
+- **Resolve early.** The next episode is resolved when the finished one ends ([[ADR-0049 Playback moves on to whatever follows the finished episode in the re-resolved playlist]], [[ADR-0056 A playlist is resolved from a fresh read of the episodes it needs]]). Resolving in the last seconds and keeping the successor would remove the gap between episodes, at the cost of missing an edit made in those seconds. Not built; revisit if the gap is audible.
+- **Library rows.** The rows show their counts as each resolution completes, with no loading screen ([[US-0238 The app opens straight into the library without a loading screen]]), which fits reading for each resolution. Resolving each row with a read of its own would repeat the same shows many times over, so the library should read once for the union of the shows its playlists reach and resolve every row from that one answer. If that is still too slow, a cached slim index is the alternative, with the invalidation cost in ADR-0056.
+
 ## Related
 
-- Until playlist playback is built the player does not auto-advance
-  ([[ADR-0006 No auto-advance until playlists exist]]); [[ADR-0049 Playback moves on to whatever follows the finished episode in the re-resolved playlist]] replaces that.
+- An episode played from a playlist moves on when it ends, as [[ADR-0049 Playback moves on to whatever follows the finished episode in the re-resolved playlist]] says. An episode played from a show does not yet
+  ([[ADR-0006 No auto-advance until playlists exist]], partly replaced).
 - Playback remembers what it was started from:
   [[ADR-0007 Playback source is separate from the episode's feed]].
 

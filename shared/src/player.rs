@@ -18,9 +18,11 @@
 //! The decision is made at the moments the listener *leaves* the episode, never as a
 //! side effect of saving progress:
 //!
-//! - the engine reaches the end of the file (natural completion);
-//! - they pause (explicitly) within the played tolerance of the end;
+//! - the engine reaches the end of the file (natural completion), or they scrub to the very end;
 //! - they start another episode while within the tolerance of the end.
+//!
+//! A pause is not leaving, even in the last seconds (ADR-0052): it saves the place and keeps the
+//! episode and its context, so Play resumes it.
 //!
 //! Periodic and background saves only ever record "in progress" and a position, so
 //! listening on through the last seconds with the screen locked is never cut short or
@@ -35,10 +37,11 @@ use crate::app::{
 use crate::capabilities::player::{MediaSource, PlayerOperation, PlayerResult};
 use crate::capabilities::storage::{StorageOperation, StorageResult};
 use crate::defaults::{CONTEXT_SAVE_ATTEMPTS, PLAYED_TOLERANCE_SECS, POSITION_CHECKPOINT_SECS};
-use crate::domain::{DownloadStatus, Episode, EpisodeSource, PlaybackStatus};
+use crate::domain::{DownloadStatus, Episode, EpisodeSource, PlaybackRoute, PlaybackStatus};
 use crate::effect::Effect;
 use crate::html::strip_html_preview;
 use crate::model::{ActivePlayback, Model};
+use crate::playlist_advance;
 use crate::settings::{resolve, ResolvedSettings};
 use crate::view_model::PlayerView;
 
@@ -114,11 +117,14 @@ fn persist_playback(episode_id: &str, status: PlaybackStatus, position_secs: Opt
     .then_send(|r| Event::PlaybackPersisted(Box::new(r)))
 }
 
-fn save_play_context(episode_id: &str, source: &EpisodeSource) -> Cmd {
+fn save_play_context(episode_id: &str, source: &EpisodeSource, route: &PlaybackRoute) -> Cmd {
     let id = episode_id.to_string();
     Command::request_from_shell(StorageOperation::SavePlayContext {
         episode_id: episode_id.to_string(),
         source: source.clone(),
+        // A route is a list of ids and cannot fail to serialize; an empty one is the safe
+        // reading if it somehow did, since a route only narrows where settings come from.
+        route_json: serde_json::to_string(route).unwrap_or_else(|_| "[]".to_string()),
     })
     .then_send(move |r| Event::PlayContextSaved {
         episode_id: id.clone(),
@@ -183,6 +189,11 @@ fn in_tail(active: &ActivePlayback) -> bool {
 /// backgrounding and every `POSITION_CHECKPOINT_SECS` of playback. It never decides
 /// "played": see the module docs.
 fn checkpoint(model: &mut Model) -> Cmd {
+    // Waiting after a failed advance, the finished episode is already played and its context
+    // cleared. Saving it as in progress would undo both.
+    if model.advance_retry.is_some() {
+        return Command::done();
+    }
     let Some(active) = model.active_playback.as_mut() else {
         return Command::done();
     };
@@ -195,19 +206,22 @@ fn checkpoint(model: &mut Model) -> Cmd {
     // is one that won't succeed, and trying again at every checkpoint only costs writes.
     let retry_context =
         !active.context_saved && active.context_save_failures < CONTEXT_SAVE_ATTEMPTS;
-    let unsaved_context = retry_context.then(|| active.source.clone());
+    let unsaved_context = retry_context.then(|| (active.source.clone(), active.route.clone()));
     sync_episode_row(model, &id, &PlaybackStatus::InProgress, position);
     let write = persist_playback(&id, PlaybackStatus::InProgress, position);
     match unsaved_context {
-        Some(source) => write.and(save_play_context(&id, &source)),
+        Some((source, route)) => write.and(save_play_context(&id, &source, &route)),
         None => write,
     }
 }
 
 /// Finishes the active episode: marked played with its position reset, the saved
-/// context cleared, the engine stopped, and the player inactive. There is no
-/// auto-advance until playlists exist.
-fn complete(model: &mut Model) -> Cmd {
+/// context cleared, the engine stopped, and the player inactive. An episode played from a
+/// playlist moves on first (`playlist_advance`); one played from a show does not advance yet
+/// (ADR-0006 stands for shows), and this is where it ends.
+pub(crate) fn complete(model: &mut Model) -> Cmd {
+    model.advance = None;
+    model.advance_retry = None;
     let Some(active) = model.active_playback.take() else {
         return Command::done();
     };
@@ -216,6 +230,51 @@ fn complete(model: &mut Model) -> Cmd {
     persist_playback(&id, PlaybackStatus::Played, Some(0))
         .and(clear_play_context())
         .and(player_op(active.session, PlayerOperation::Stop))
+        .and(render())
+}
+
+/// The active episode reached its end (the engine reported it, or the listener scrubbed
+/// there). One played from a playlist moves on to what follows it; any other ends playback.
+fn finish(model: &mut Model) -> Cmd {
+    match playlist_advance::begin(model) {
+        Some(cmd) => cmd,
+        None => complete(model),
+    }
+}
+
+/// Marks the active episode played and lets it go, without stopping the engine or clearing the
+/// saved context: the next episode is about to replace both.
+pub(crate) fn settle_finished(model: &mut Model) -> Cmd {
+    let Some(active) = model.active_playback.take() else {
+        return Command::done();
+    };
+    let id = active.episode.id;
+    sync_episode_row(model, &id, &PlaybackStatus::Played, Some(0));
+    persist_playback(&id, PlaybackStatus::Played, Some(0))
+}
+
+/// A playlist episode finished and what follows it could not be worked out (ADR-0049, and
+/// "A failed resolution" in `playlists-playback`). The episode is completed as usual (played,
+/// position reset, saved context cleared, engine stopped), but the player stays on it, stopped
+/// and showing `message`, so that Play can try the resolution again. This waiting state is
+/// held in memory only: after a restart nothing is restored.
+pub(crate) fn wait_after_failed_advance(model: &mut Model, message: &str) -> Cmd {
+    let Some(active) = model.active_playback.as_mut() else {
+        return Command::done();
+    };
+    active.is_playing = false;
+    active.loaded = false;
+    active.resume_after_interruption = false;
+    active.error = Some(message.to_string());
+    active.episode.playback_status = PlaybackStatus::Played;
+    active.episode.playback_position_secs = Some(0);
+    // Nothing is saved for it any more, so no checkpoint retries a context save.
+    active.context_saved = true;
+    let (id, session) = (active.episode.id.clone(), active.session);
+    sync_episode_row(model, &id, &PlaybackStatus::Played, Some(0));
+    persist_playback(&id, PlaybackStatus::Played, Some(0))
+        .and(clear_play_context())
+        .and(player_op(session, PlayerOperation::Stop))
         .and(render())
 }
 
@@ -234,7 +293,7 @@ fn leave_for_another(model: &mut Model) -> Cmd {
 }
 
 /// Whether `session` is the current load's, i.e. the news is not stale.
-fn is_current(model: &Model, session: u32) -> bool {
+pub(crate) fn is_current(model: &Model, session: u32) -> bool {
     model
         .active_playback
         .as_ref()
@@ -256,30 +315,82 @@ fn playback_settings(model: &Model, episode: &Episode) -> ResolvedSettings {
     resolve(subscription.into_iter().chain([&model.global_settings]))
 }
 
-/// Starts playing `episode_id` from the feed on screen. Resumes in place if it is
-/// already the active episode.
+/// Starts playing `episode_id` from the feed on screen. If it is already the active episode it
+/// carries on in place, now played from this show (ADR-0029: playing from a show makes the show
+/// the active context).
 pub(crate) fn play_episode(model: &mut Model, episode_id: &str) -> Cmd {
-    if model
-        .active_playback
-        .as_ref()
-        .is_some_and(|a| a.episode.id == episode_id)
-    {
-        return play(model);
+    // An explicit selection supersedes a playlist start that is still waiting on its reads.
+    model.playlist_play = None;
+    if let Some(active) = model.active_playback.as_ref().filter(|a| {
+        a.episode.id == episode_id && model.advance.is_none() && model.advance_retry.is_none()
+    }) {
+        let source = EpisodeSource::Subscription {
+            id: active.episode.subscription_id.clone(),
+        };
+        return resume_in_context(model, source, PlaybackRoute::default());
     }
     let Some(episode) = model.episodes.iter().find(|e| e.id == episode_id).cloned() else {
         return render();
     };
+    // Started from this episode's feed: a feed's episode list is where this event starts
+    // playback. (A playlist starts it through `playlists::play_from_playlist`.)
+    let source = EpisodeSource::Subscription {
+        id: episode.subscription_id.clone(),
+    };
+    // Played from a show, so it passed through no playlist.
+    start_episode(model, episode, source, PlaybackRoute::default(), true)
+}
+
+/// The episode the listener chose is the one already playing, so nothing is loaded again: it is
+/// now played from `source`, by `route` (a queue step at the head is not part of that,
+/// ADR-0054), and resumes if it was paused. When that is a different context from the one it was
+/// started in, the saved context follows, so that it advances from where the listener last chose
+/// it. Not used while a move-on is in flight or waiting: the episode has finished then, and
+/// choosing it again starts it afresh.
+pub(crate) fn resume_in_context(
+    model: &mut Model,
+    source: EpisodeSource,
+    route: PlaybackRoute,
+) -> Cmd {
+    let Some(active) = model.active_playback.as_mut() else {
+        return Command::done();
+    };
+    let changed = active.source != source || active.route.origin() != route.origin();
+    let save = changed.then(|| {
+        active.source = source.clone();
+        active.route = route.clone();
+        // The new context is only a request until storage confirms it.
+        active.context_saved = false;
+        active.context_save_failures = 0;
+        save_play_context(&active.episode.id, &source, &route)
+    });
+    let resumed = play(model);
+    match save {
+        Some(save) => save.and(resumed).and(render()),
+        None => resumed.and(render()),
+    }
+}
+
+/// Starts `episode` from `source`, reached by `route`: settles whatever was playing, loads the
+/// episode, and saves the context a relaunch restores. The one place playback starts, whether
+/// from a show or a playlist. With `autoplay` off the episode is cued, paused, at its place.
+pub(crate) fn start_episode(
+    model: &mut Model,
+    episode: Episode,
+    source: EpisodeSource,
+    route: PlaybackRoute,
+    autoplay: bool,
+) -> Cmd {
+    let episode_id = episode.id.clone();
+    let episode_id = episode_id.as_str();
+    // Starting something ends any move-on in flight and any wait after a failed one.
+    model.advance = None;
+    model.advance_retry = None;
 
     // Whatever was playing keeps its place (or counts as played) before it's replaced.
     let outgoing = leave_for_another(model);
 
     let media = source_for(&episode);
-    // Started from this episode's feed. When playlists exist the view that initiated
-    // playback decides (the event will carry the source); until then a feed's episode
-    // list is the only place playback starts.
-    let source = EpisodeSource::Subscription {
-        id: episode.subscription_id.clone(),
-    };
     // A played episode restarts from the top; otherwise resume with the usual rewind.
     let saved = match episode.playback_status {
         PlaybackStatus::Played => 0,
@@ -298,9 +409,10 @@ pub(crate) fn play_episode(model: &mut Model, episode_id: &str) -> Cmd {
         session,
         position_secs: start,
         duration_secs: None,
-        is_playing: true,
+        is_playing: autoplay,
         media: media.clone(),
         source: source.clone(),
+        route: route.clone(),
         loaded: true,
         last_checkpoint_secs: start,
         resume_after_interruption: false,
@@ -317,14 +429,14 @@ pub(crate) fn play_episode(model: &mut Model, episode_id: &str) -> Cmd {
             PlaybackStatus::InProgress,
             Some(start),
         ))
-        .and(save_play_context(episode_id, &source))
+        .and(save_play_context(episode_id, &source, &route))
         .and(player_op(
             session,
             PlayerOperation::Load {
                 session,
                 media,
                 start_secs: start,
-                autoplay: true,
+                autoplay,
             },
         ));
     // Streaming now, local later: kick off the download so the copy is there next
@@ -337,6 +449,11 @@ pub(crate) fn play_episode(model: &mut Model, episode_id: &str) -> Cmd {
 
 /// Resumes the active episode, rewinding slightly for context.
 pub(crate) fn play(model: &mut Model) -> Cmd {
+    // After a failed move-on, Play tries the resolution again; the episode that finished is
+    // not played again.
+    if model.advance_retry.is_some() {
+        return playlist_advance::retry(model);
+    }
     if model.active_playback.as_ref().is_none_or(|a| a.is_playing) {
         return Command::done();
     }
@@ -386,9 +503,11 @@ pub(crate) fn play(model: &mut Model) -> Cmd {
     }
 }
 
-/// An explicit pause (the pause button, the lock screen, headphone controls). Pausing
-/// within the played tolerance of the end finishes the episode; otherwise it saves the
-/// place.
+/// An explicit pause (the pause button, the lock screen, headphone controls). It saves the
+/// place and nothing else, wherever the episode is, the last seconds included: pausing near
+/// the end does not mark the episode played or clear its context, so Play resumes it and, from
+/// a playlist, carries on in the playlist (ADR-0052). An episode is marked played when it ends,
+/// or when the listener starts something else within the played tolerance (`leave_for_another`).
 pub(crate) fn pause(model: &mut Model) -> Cmd {
     let Some(active) = model.active_playback.as_mut() else {
         return Command::done();
@@ -400,11 +519,14 @@ pub(crate) fn pause(model: &mut Model) -> Cmd {
         return Command::done();
     }
     active.is_playing = false;
-    if in_tail(active) {
-        // `complete` stops the engine, which pauses it.
-        return complete(model);
-    }
     let session = active.session;
+    // The episode has ended and a move-on is reading, so there is nothing to pause. What the
+    // listener asked for is silence, and that outlasts the read: the successor is cued, not
+    // started.
+    if let Some(advance) = model.advance.as_mut() {
+        advance.autoplay = false;
+        return render();
+    }
     player_op(session, PlayerOperation::Pause)
         .and(checkpoint(model))
         .and(render())
@@ -430,6 +552,13 @@ pub(crate) fn interrupt(model: &mut Model, resumable: bool) -> Cmd {
     active.is_playing = false;
     active.resume_after_interruption = resumable;
     let session = active.session;
+    // As for a pause: a move-on in flight honours the interruption by cueing the successor
+    // paused. The cued episode is a new one, so the interruption's end does not start it; the
+    // listener presses play.
+    if let Some(advance) = model.advance.as_mut() {
+        advance.autoplay = false;
+        return render();
+    }
     player_op(session, PlayerOperation::Pause)
         .and(checkpoint(model))
         .and(render())
@@ -463,6 +592,10 @@ pub(crate) fn toggle(model: &mut Model) -> Cmd {
 /// can't spill into another episode) or before the start. Seeking to the very end
 /// finishes the episode.
 pub(crate) fn seek_to(model: &mut Model, secs: u32) -> Cmd {
+    // Nothing to scrub while a move-on is reading (the episode has ended) or waiting.
+    if model.advance.is_some() || model.advance_retry.is_some() {
+        return Command::done();
+    }
     let needs_load = model.active_playback.as_ref().is_some_and(|a| !a.loaded);
     let fresh = needs_load.then(|| next_session(model));
     let Some(active) = model.active_playback.as_mut() else {
@@ -473,7 +606,7 @@ pub(crate) fn seek_to(model: &mut Model, secs: u32) -> Cmd {
     // Skipping or scrubbing to the very end is finishing: decided here rather than left
     // to the engine, which only reports the end of the file while it is playing.
     if duration.is_some_and(|d| secs >= d) {
-        return complete(model);
+        return finish(model);
     }
     let target = duration.map_or(secs, |d| secs.min(d));
     active.position_secs = target;
@@ -557,7 +690,7 @@ pub(crate) fn on_ended(model: &mut Model, session: u32) -> Cmd {
     if !is_current(model, session) {
         return Command::done();
     }
-    complete(model)
+    finish(model)
 }
 
 /// Why the engine failed, as far as the shell can tell.
@@ -702,7 +835,12 @@ pub(crate) fn on_context_loaded(model: &mut Model, result: StorageResult) -> Cmd
     if model.active_playback.is_some() {
         return Command::done();
     }
-    let StorageResult::PlayContext { episode, source } = result else {
+    let StorageResult::PlayContext {
+        episode,
+        source,
+        route_json,
+    } = result
+    else {
         return Command::done();
     };
     if episode.playback_status == PlaybackStatus::Played {
@@ -712,6 +850,12 @@ pub(crate) fn on_context_loaded(model: &mut Model, result: StorageResult) -> Cmd
     model.active_playback = Some(ActivePlayback {
         media: source_for(&episode),
         source,
+        // A route that will not read (written by a newer build, or damaged) must not cost
+        // the listener their episode, so it restores as no route. Two things depend on the
+        // route and degrade: settings, which fall back to the show and the globals, and the
+        // move-on when the episode ends, which has no copy to name and so continues after the
+        // first copy of the episode in its playlist (`Anchor::is_occurrence`).
+        route: serde_json::from_str(&route_json).unwrap_or_default(),
         episode,
         session: 0,
         position_secs: position,
@@ -782,6 +926,18 @@ pub(crate) fn player_view(model: &Model) -> Option<PlayerView> {
             .iter()
             .find(|s| &s.id == id)
             .map(|s| s.title.clone())
+            .unwrap_or_default(),
+        // A playlist is named as it is now. A deleted one will be named from the name saved
+        // when the episode started; that is not built yet, so it is blank until then.
+        EpisodeSource::Playlist { id } => crate::playlists::find_playlist(model, id)
+            .map(|p| p.name.clone())
+            .or_else(|| {
+                model
+                    .unreadable_playlists
+                    .iter()
+                    .find(|p| &p.id == id)
+                    .map(|p| p.name.clone())
+            })
             .unwrap_or_default(),
     };
     // A blank description is no show notes at all, so the page can be left out.

@@ -55,6 +55,7 @@ pub(super) fn saved_context(episode: Episode) -> Event {
     Event::PlayContextLoaded(Box::new(StorageResult::PlayContext {
         episode,
         source: EpisodeSource::Subscription { id: "sub".into() },
+        route_json: "[]".to_string(),
     }))
 }
 
@@ -436,7 +437,7 @@ fn playing_saves_the_source_with_the_play_context() {
 
     assert!(storage_ops(&effects).iter().any(|op| matches!(
         op,
-        StorageOperation::SavePlayContext { episode_id, source }
+        StorageOperation::SavePlayContext { episode_id, source, .. }
             if episode_id == "e1"
                 && *source == EpisodeSource::Subscription { id: "sub".into() }
     )));
@@ -507,4 +508,91 @@ fn an_episode_without_show_notes_has_none_to_show() {
         assert!(view.description.is_none());
         assert!(view.description_text.is_none());
     }
+}
+
+#[test]
+fn playing_from_a_show_saves_an_empty_route() {
+    let mut model = model_with(vec![episode("e1")]);
+
+    let effects = send(&mut model, Event::PlayEpisode("e1".into()));
+
+    assert!(storage_ops(&effects).iter().any(|op| matches!(
+        op,
+        StorageOperation::SavePlayContext { route_json, .. } if route_json == "[]"
+    )));
+    assert!(active(&model).route.steps().is_empty());
+}
+
+fn playlist_context(episode: Episode, route_json: &str) -> Event {
+    Event::PlayContextLoaded(Box::new(StorageResult::PlayContext {
+        episode,
+        source: EpisodeSource::Playlist { id: "p1".into() },
+        route_json: route_json.to_string(),
+    }))
+}
+
+fn in_progress(id: &str) -> Episode {
+    let mut e = episode(id);
+    e.playback_status = PlaybackStatus::InProgress;
+    e.playback_position_secs = Some(30);
+    e
+}
+
+#[test]
+fn a_restored_episode_keeps_the_route_it_was_reached_by() {
+    let mut model = model_with(vec![]);
+    let route = r#"["Queue",{"Playlist":{"playlist_id":"p1","entry_id":"entry-1"}}]"#;
+
+    send(&mut model, playlist_context(in_progress("e1"), route));
+
+    let restored = &active(&model).route;
+    assert!(restored.is_queued());
+    assert_eq!(restored.origin().len(), 1);
+    assert_eq!(
+        active(&model).source,
+        EpisodeSource::Playlist { id: "p1".into() }
+    );
+}
+
+#[test]
+fn a_route_that_will_not_read_still_restores_the_episode_with_no_route() {
+    let mut model = model_with(vec![]);
+
+    // A queue step in the middle is not a valid route; so is plain damage.
+    for bad in [
+        r#"[{"Playlist":{"playlist_id":"p1","entry_id":"x"}},"Queue"]"#,
+        "not json",
+    ] {
+        let mut model_for_bad = model_with(vec![]);
+        send(&mut model_for_bad, playlist_context(in_progress("e1"), bad));
+        assert_eq!(active(&model_for_bad).episode.id, "e1");
+        assert!(active(&model_for_bad).route.steps().is_empty());
+    }
+    // A good one for contrast, so the loop above proves the fallback and not a broken loader.
+    send(
+        &mut model,
+        playlist_context(
+            in_progress("e1"),
+            r#"[{"Playlist":{"playlist_id":"p1","entry_id":"x"}}]"#,
+        ),
+    );
+    assert_eq!(active(&model).route.steps().len(), 1);
+}
+
+#[test]
+fn the_player_view_names_a_playlist_source_by_its_current_name() {
+    use crate::domain::{Playlist, PlaylistSource, PlaylistSourceEntry};
+    let mut model = model_with(vec![]);
+    model.playlists.push(Playlist {
+        id: "p1".into(),
+        name: "Commute".into(),
+        sources: vec![PlaylistSourceEntry::new(PlaylistSource::AllShows)],
+        rules: vec![],
+    });
+    send(&mut model, playlist_context(in_progress("e1"), "[]"));
+
+    let view = view_player(&model);
+
+    assert_eq!(view.source, EpisodeSource::Playlist { id: "p1".into() });
+    assert_eq!(view.source_title, "Commute");
 }

@@ -80,8 +80,47 @@ extension DatabaseManager {
                     .references("episodes", column: "id", onDelete: .cascade)
                 t.column("source_kind", .text).notNull()
                 t.column("source_id", .text).notNull()
+                // How the episode was reached from that source (the playlists and source
+                // entries it passed through, ADR-0044). JSON written and read by the core and
+                // opaque here, `[]` for an episode played from a show.
+                t.column("route_json", .text).notNull().defaults(to: "[]")
             }
             try createSettingsTable(db)
+            try createPlaylistTables(db)
+        }
+    }
+
+    /// Playlist definitions (ADR-0027): the row, its ordered sources, and its ordered rule
+    /// stack. No episodes are stored. A source points at a subscription or another
+    /// playlist, which can't be a foreign key (the target table depends on `kind`), so
+    /// deleting a subscription or a playlist removes the sources that point at it in the
+    /// same transaction. Rules are JSON, written and read by the core. Part of the
+    /// `v1_initial` baseline.
+    private static func createPlaylistTables(_ db: Database) throws {
+        try db.create(table: "playlists") { t in
+            t.column("id", .text).primaryKey()
+            t.column("name", .text).notNull()
+        }
+        try db.create(table: "playlist_sources") { t in
+            // The entry's own id, minted by the core and kept when the playlist is saved
+            // again, so that reordering keeps it. A playback route names this together
+            // with the playlist (ADR-0044), so it is unique within a playlist and not
+            // across them: a duplicated playlist can keep its entries' ids.
+            t.column("id", .text).notNull()
+            t.column("playlist_id", .text).notNull()
+                .references("playlists", column: "id", onDelete: .cascade)
+            t.column("position", .integer).notNull()
+            t.column("kind", .text).notNull()
+            t.column("source_id", .text).notNull()
+            t.primaryKey(["playlist_id", "id"])
+            t.uniqueKey(["playlist_id", "position"])
+        }
+        try db.create(table: "playlist_rules") { t in
+            t.column("playlist_id", .text).notNull()
+                .references("playlists", column: "id", onDelete: .cascade)
+            t.column("position", .integer).notNull()
+            t.column("json", .text).notNull()
+            t.primaryKey(["playlist_id", "position"])
         }
     }
 

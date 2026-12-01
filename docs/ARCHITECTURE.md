@@ -46,8 +46,11 @@ pollux/
 │   │   ├── view_model.rs   # ViewModel — serializable projection for the shell
 │   │   ├── effect.rs       # Effect enum (Render / Storage / Http / Download / Player)
 │   │   ├── capabilities/   # Storage, Http, Download, Player operation & result types
-│   │   ├── domain/         # Episode, EpisodeSource, Subscription
+│   │   ├── domain/         # Episode, EpisodeSource, Subscription, Playlist, PlaybackRoute, the convenience playlists
 │   │   ├── player.rs       # Player policy: resume, skip, played; the engine is the shell's
+│   │   ├── playlists.rs    # Saved playlists: loaded at launch, kept in the model, listed in the library view
+│   │   ├── playlist_resolver.rs  # Pure: a playlist's sources and rules → an ordered episode list
+│   │   ├── playlist_advance.rs   # Moving on when a playlist episode ends: read, resolve, pick, start
 │   │   ├── player/         # Player tests, split by concern
 │   │   ├── feed_parser.rs  # RSS → Subscription + Episodes
 │   │   ├── html.rs         # Show-notes and description text helpers
@@ -239,7 +242,7 @@ see [[subscription]] and [[subscription-refresh]]), a library and per-feed episo
 an episode detail view and show notes, an offline **download manager** (serial queue, live
 progress, resume on first foreground, cancel), and **audio playback**: the engine and player
 UI, the mini-player, lock-screen and headphone controls, and restore of the active episode
-on launch (the active source is a single subscription, with no auto-advance; see [[player]]). A base16
+on launch (the active source is a subscription or a playlist; an episode played from a playlist moves on when it ends, one played from a show does not yet; see [[player]]). A base16
 **theming** system is wired through the `ViewModel`. State lives in the Rust core; the iOS
 shell handles SQLite (GRDB), HTTP, downloads (URLSession), the audio engine, and rendering.
 

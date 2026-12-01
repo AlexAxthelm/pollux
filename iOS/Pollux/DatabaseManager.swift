@@ -67,12 +67,12 @@ actor DatabaseManager {
         }
     }
 
-    /// App-wide state: the saved play context and the user's settings. `execute` routes
+    /// App-wide state: the saved play context, the user's settings and playlists. `execute` routes
     /// everything it does not handle here, and this routes on to `executeEpisode`.
     private func executeAppState(_ operation: StorageOperation) async throws -> StorageResult {
         switch operation {
-        case let .savePlayContext(episodeId, source):
-            try await savePlayContext(episodeId: episodeId, source: source)
+        case let .savePlayContext(episodeId, source, routeJson):
+            try await savePlayContext(episodeId: episodeId, source: source, routeJson: routeJson)
         case .loadPlayContext:
             try loadPlayContext()
         case .clearPlayContext:
@@ -81,6 +81,14 @@ actor DatabaseManager {
             try await saveSettings(scope: scope, json: json)
         case .loadAllSettings:
             try loadAllSettings()
+        case let .savePlaylist(playlist):
+            try await savePlaylist(playlist)
+        case .loadAllPlaylists:
+            try loadAllPlaylists()
+        case let .listEpisodesForResolution(subscriptionIds):
+            try listEpisodesForResolution(subscriptionIds: subscriptionIds)
+        case let .deletePlaylist(id):
+            try await deletePlaylist(id: id)
         default:
             try await executeEpisode(operation)
         }
@@ -192,6 +200,11 @@ actor DatabaseManager {
             // The subscription's own settings go with it, in the same transaction.
             try db.execute(
                 sql: "DELETE FROM settings WHERE scope_kind = 'subscription' AND scope_id = ?",
+                arguments: [id],
+            )
+            // It stops being a source of any playlist.
+            try db.execute(
+                sql: "DELETE FROM playlist_sources WHERE kind = 'subscription' AND source_id = ?",
                 arguments: [id],
             )
         }

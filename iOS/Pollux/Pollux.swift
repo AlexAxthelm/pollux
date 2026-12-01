@@ -85,8 +85,8 @@ private struct RootView: View {
             }
     }
 
-    /// Dismisses the player and shows what playback was started from. A subscription is
-    /// the only source for now; a playlist will get its own case here.
+    /// Dismisses the player and shows what playback was started from. A playlist has no page
+    /// to show yet (the playlist views are a later step), so for one this does nothing.
     private func goToSource(of player: PlayerView) {
         switch player.source {
         case let .subscription(id):
@@ -96,6 +96,8 @@ private struct RootView: View {
             showPlayer = false
             path = NavigationPath()
             path.append(subscription)
+        case .playlist:
+            break
         }
     }
 }

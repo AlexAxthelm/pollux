@@ -36,7 +36,7 @@ of a short episode). The episode becomes played, its position resets to 0, and t
 player goes inactive. The 15s will become a user setting
 ([[US-0155 Set played threshold]]).
 
-A pause near the end does not finish the episode: it stays in progress with its place and its playlist context, and play resumes it ([[ADR-0052 Pausing near the end does not mark an episode played]]). *Not built yet: the player still finishes an episode on a pause within the tolerance, as [[ADR-0002 Played is decided when the listener leaves an episode]] describes.*
+A pause near the end does not finish the episode: it stays in progress with its place and its playlist context, and play resumes it ([[ADR-0052 Pausing near the end does not mark an episode played]]). *As built.* An episode is marked played when it ends (or the listener scrubs to the very end), or when they start another within the tolerance. Marking played on a pause, and moving on to the next episode, is a considered alternative: [[ADR-0057 Pausing near the end marks the episode played and cues the next one]] (draft).
 
 Saving progress and backgrounding never finish an episode, so listening on through
 the last seconds with the screen locked is never cut short. A system pause (a call,
@@ -54,9 +54,10 @@ mini-player is visible immediately if something was playing when the app closed.
 
 ## End of episode
 
-There is no auto-advance yet. At the end of an episode it is marked played and the
-player goes inactive (the mini-player disappears). "Next episode" arrives with
-playlists.
+At the end of an episode played from a **playlist**, the playlist is resolved again and the
+next episode plays ([[playlists-playback]], [[ADR-0049 Playback moves on to whatever follows the finished episode in the re-resolved playlist]]). There is no auto-advance yet for an
+episode played from a **show**: at its end it is marked played and the player goes inactive
+(the mini-player disappears), as [[ADR-0006 No auto-advance until playlists exist]] says.
 
 ## Unsubscribing from the playing show
 
