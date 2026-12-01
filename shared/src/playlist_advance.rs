@@ -30,7 +30,7 @@ use std::collections::HashMap;
 use crux_core::Command;
 
 use crate::capabilities::storage::{StorageOperation, StorageResult};
-use crate::domain::{EpisodeSource, PlaybackRoute, Playlist};
+use crate::domain::{EpisodeSource, PlaybackRoute, PlaybackStatus, Playlist};
 use crate::effect::Effect;
 use crate::model::Model;
 use crate::player;
@@ -54,6 +54,9 @@ pub struct Advance {
     pub anchor: Anchor,
     /// The episode that follows, and the route it was reached by, once the list is resolved.
     pub next: Option<(String, PlaybackRoute)>,
+    /// Whether the successor starts playing. True until the listener pauses (or the system
+    /// does) while the reads are out, so a late answer cannot undo a request for silence.
+    pub autoplay: bool,
 }
 
 /// The wait after a failed move-on: what Play needs to try again.
@@ -115,6 +118,7 @@ fn request(model: &mut Model, playlist_id: String, anchor: Anchor, session: u32)
         playlist_id,
         anchor,
         next: None,
+        autoplay: true,
     });
     Command::request_from_shell(StorageOperation::ListEpisodesForResolution { subscription_ids })
         .then_send(move |result| Event::AdvanceEpisodesRead {
@@ -179,14 +183,32 @@ pub(crate) fn on_episode_fetched(model: &mut Model, seq: u32, result: StorageRes
     let Some(advance) = current(model, seq) else {
         return Command::done();
     };
-    let (StorageResult::Episode(next), Some((_, route))) = (result, advance.next.clone()) else {
+    let (StorageResult::Episode(mut next), Some((_, route))) = (result, advance.next.clone())
+    else {
         return fail(model, advance.playlist_id, advance.anchor);
     };
+    // The successor was read before the finished episode is marked played. When it is another
+    // copy of that same episode (Deduplicate off) what was read is the old, in-progress state,
+    // so it is brought up to date: a played episode starts again from the top.
+    if model
+        .active_playback
+        .as_ref()
+        .is_some_and(|a| a.episode.id == next.id)
+    {
+        next.playback_status = PlaybackStatus::Played;
+        next.playback_position_secs = Some(0);
+    }
     let source = EpisodeSource::Playlist {
         id: advance.playlist_id,
     };
     let settled = player::settle_finished(model);
-    settled.and(player::start_episode(model, next, source, route))
+    settled.and(player::start_episode(
+        model,
+        next,
+        source,
+        route,
+        advance.autoplay,
+    ))
 }
 
 #[cfg(test)]

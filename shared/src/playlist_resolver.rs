@@ -179,14 +179,20 @@ impl Anchor {
     }
 
     /// Whether `occurrence` is the anchored one: the same episode, reached by the same route.
+    /// An anchor with no route at all (one restored from a route that would not read, which an
+    /// episode played from a playlist never has otherwise) cannot say which copy, so it names
+    /// the episode: the first copy is the one moved on from, as when a start has no route.
     pub fn is_occurrence(&self, occurrence: &Occurrence<'_>) -> bool {
-        occurrence.episode.id == self.episode_id
-            && occurrence.route.len() == self.steps.len()
-            && occurrence
-                .route
-                .iter()
-                .zip(&self.steps)
-                .all(|(have, want)| step_is(want, have))
+        if occurrence.episode.id != self.episode_id {
+            return false;
+        }
+        self.steps.is_empty()
+            || (occurrence.route.len() == self.steps.len()
+                && occurrence
+                    .route
+                    .iter()
+                    .zip(&self.steps)
+                    .all(|(have, want)| step_is(want, have)))
     }
 }
 
@@ -372,6 +378,14 @@ impl<'a> Walk<'a, '_> {
         // The anchor, if the walk came down to this playlist by the steps it names.
         let depth = self.descent.len();
         let here = self.anchor.and_then(|a| {
+            if a.steps.is_empty() {
+                // No route to follow, so the anchor names the episode wherever it is found.
+                return Some(AnchorHere {
+                    episode_id: a.episode_id.as_str(),
+                    steps: &a.steps,
+                    loose: true,
+                });
+            }
             let (above, below) = (a.steps.get(..depth)?, a.steps.get(depth..)?);
             let came_by_anchor = self.descent.len() == above.len()
                 && self
@@ -382,6 +396,7 @@ impl<'a> Walk<'a, '_> {
             came_by_anchor.then_some(AnchorHere {
                 episode_id: a.episode_id.as_str(),
                 steps: below,
+                loose: false,
             })
         });
 
@@ -526,18 +541,23 @@ fn apply_rule(rule: &PlaylistRule, items: &mut Vec<Item<'_>>, anchor: Option<&An
 struct AnchorHere<'x> {
     episode_id: &'x str,
     steps: &'x [RouteStep],
+    /// The anchor has no route (see `Anchor::is_occurrence`), so any copy of the episode is it.
+    loose: bool,
 }
 
 impl AnchorHere<'_> {
     /// `route` is innermost first, as items carry it while they are being resolved.
     fn is(&self, episode: &ResolverEpisode, route: &[RouteStepRef<'_>]) -> bool {
-        episode.id == self.episode_id
-            && route.len() == self.steps.len()
-            && route
-                .iter()
-                .rev()
-                .zip(self.steps)
-                .all(|(have, want)| step_is(want, have))
+        if episode.id != self.episode_id {
+            return false;
+        }
+        self.loose
+            || (route.len() == self.steps.len()
+                && route
+                    .iter()
+                    .rev()
+                    .zip(self.steps)
+                    .all(|(have, want)| step_is(want, have)))
     }
 }
 

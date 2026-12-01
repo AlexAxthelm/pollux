@@ -158,6 +158,18 @@ pub(crate) fn play_from_playlist(
     route_json: Option<String>,
 ) -> Cmd {
     model.playlist_notice = None;
+    // A new request supersedes one still waiting on its reads.
+    model.playlist_play = None;
+    // The play control of the playlist that is already active resumes it, and after a failed
+    // move-on retries it (ADR-0029); only a playlist that is not active starts at its first
+    // episode. A press on an episode is a choice of that episode, and goes the long way.
+    let is_active = matches!(
+        model.active_playback.as_ref().map(|a| &a.source),
+        Some(EpisodeSource::Playlist { id }) if *id == playlist_id
+    );
+    if episode_id.is_none() && is_active {
+        return player::play(model).and(render());
+    }
     if !model.playlists.iter().any(|p| p.id == playlist_id) {
         // Not a playlist this build holds: unknown, or one it could not read.
         return fail(model, playlist_id, PlaylistNoticeKind::CouldNotLoad);
@@ -247,10 +259,19 @@ pub(crate) fn on_episode_fetched(model: &mut Model, seq: u32, result: StorageRes
     let source = EpisodeSource::Playlist {
         id: request.playlist_id,
     };
-    if player::is_active_occurrence(model, &episode.id, &source, &route) {
-        return player::play(model).and(render());
+    // The episode that is already playing is not loaded again, whatever it was playing from:
+    // it carries on, and is now played from this playlist by this route. Not while a move-on
+    // is in flight or waiting, when it has finished and choosing it starts it afresh.
+    let is_active = model
+        .active_playback
+        .as_ref()
+        .is_some_and(|a| a.episode.id == episode.id)
+        && model.advance.is_none()
+        && model.advance_retry.is_none();
+    if is_active {
+        return player::resume_in_context(model, source, route);
     }
-    player::start_episode(model, episode, source, route)
+    player::start_episode(model, episode, source, route, true)
 }
 
 #[cfg(test)]

@@ -687,3 +687,487 @@ fn a_restored_playlist_episode_moves_on_too() {
     let effects = read(&mut model, three());
     assert_eq!(requests_episode(&effects).as_deref(), Some("a2"));
 }
+
+// --- review 03: starts that race, the same episode in a new context, the play control ---
+
+fn load_ops(effects: &[Effect]) -> Vec<PlayerOperation> {
+    player_ops(effects)
+        .into_iter()
+        .filter(|op| matches!(op, PlayerOperation::Load { .. }))
+        .collect()
+}
+
+fn saved_source(effects: &[Effect]) -> Option<EpisodeSource> {
+    storage_ops(effects).into_iter().find_map(|op| match op {
+        StorageOperation::SavePlayContext { source, .. } => Some(source),
+        _ => None,
+    })
+}
+
+#[test]
+fn an_explicit_show_start_cancels_a_playlist_start_still_reading() {
+    let mut model = plain();
+    model.episodes = vec![full("x1", "a")];
+    send(
+        &mut model,
+        Event::PlayFromPlaylist {
+            playlist_id: "p".into(),
+            episode_id: None,
+            route_json: None,
+        },
+    );
+    let seq = model.playlist_play_seq;
+    send(
+        &mut model,
+        Event::PlaylistEpisodesRead {
+            seq,
+            result: Box::new(StorageResult::ResolverEpisodes(three())),
+        },
+    );
+
+    send(&mut model, Event::PlayEpisode("x1".into()));
+    assert_eq!(active_id(&model), Some("x1"));
+
+    // The late answer must not take the listener back to the playlist.
+    send(
+        &mut model,
+        Event::PlaylistEpisodeFetched {
+            seq,
+            result: Box::new(StorageResult::Episode(full("a3", "a"))),
+        },
+    );
+    assert_eq!(active_id(&model), Some("x1"));
+}
+
+#[test]
+fn a_move_on_does_not_cancel_a_playlist_the_listener_just_chose() {
+    let mut model = model_with(vec![
+        playlist("p", vec![show("a")], vec![]),
+        playlist("q", vec![show("b")], vec![]),
+    ]);
+    playing(&mut model, "p", "a3", "a", &three());
+    ended(&mut model);
+    let advance_seq = model.playlist_play_seq;
+    read(&mut model, three()); // the move-on now waits to read a2
+
+    // Meanwhile the listener chooses playlist q and its read comes back.
+    send(
+        &mut model,
+        Event::PlayFromPlaylist {
+            playlist_id: "q".into(),
+            episode_id: None,
+            route_json: None,
+        },
+    );
+    let q_seq = model.playlist_play_seq;
+    send(
+        &mut model,
+        Event::PlaylistEpisodesRead {
+            seq: q_seq,
+            result: Box::new(StorageResult::ResolverEpisodes(vec![row("b1", "b", 10)])),
+        },
+    );
+
+    // The automatic move-on lands first and starts a2; the listener's choice then lands last.
+    send(
+        &mut model,
+        Event::AdvanceEpisodeFetched {
+            seq: advance_seq,
+            result: Box::new(StorageResult::Episode(full("a2", "a"))),
+        },
+    );
+    assert_eq!(active_id(&model), Some("a2"));
+    send(
+        &mut model,
+        Event::PlaylistEpisodeFetched {
+            seq: q_seq,
+            result: Box::new(StorageResult::Episode(full("b1", "b"))),
+        },
+    );
+    assert_eq!(active_id(&model), Some("b1"));
+    assert_eq!(
+        model.active_playback.as_ref().expect("b1").source,
+        EpisodeSource::Playlist { id: "q".into() }
+    );
+}
+
+#[test]
+fn playing_the_current_episode_from_its_show_makes_the_show_the_context() {
+    let mut model = plain();
+    model.episodes = vec![full("a3", "a")];
+    playing(&mut model, "p", "a3", "a", &three());
+
+    let effects = send(&mut model, Event::PlayEpisode("a3".into()));
+
+    let active = model.active_playback.as_ref().expect("still playing");
+    assert_eq!(
+        active.source,
+        EpisodeSource::Subscription { id: "a".into() }
+    );
+    assert!(active.route.steps().is_empty());
+    assert_eq!(
+        saved_source(&effects),
+        Some(EpisodeSource::Subscription { id: "a".into() })
+    );
+    // The episode keeps playing; nothing is loaded again.
+    assert!(load_ops(&effects).is_empty());
+    assert!(active.is_playing);
+}
+
+#[test]
+fn a_paused_episode_chosen_from_its_show_resumes_and_changes_context() {
+    let mut model = plain();
+    model.episodes = vec![full("a3", "a")];
+    playing(&mut model, "p", "a3", "a", &three());
+    send(&mut model, Event::Pause);
+
+    let effects = send(&mut model, Event::PlayEpisode("a3".into()));
+
+    let active = model.active_playback.as_ref().expect("still active");
+    assert!(active.is_playing);
+    assert_eq!(
+        active.source,
+        EpisodeSource::Subscription { id: "a".into() }
+    );
+    assert!(player_ops(&effects)
+        .iter()
+        .any(|op| matches!(op, PlayerOperation::Play)));
+    assert!(load_ops(&effects).is_empty());
+}
+
+#[test]
+fn the_same_episode_chosen_from_another_playlist_changes_context_without_a_reload() {
+    let mut model = model_with(vec![
+        playlist("p", vec![show("a")], vec![]),
+        playlist("q", vec![show("a")], vec![]),
+    ]);
+    playing(&mut model, "p", "a3", "a", &three());
+
+    send(
+        &mut model,
+        Event::PlayFromPlaylist {
+            playlist_id: "q".into(),
+            episode_id: Some("a3".into()),
+            route_json: None,
+        },
+    );
+    let seq = model.playlist_play_seq;
+    send(
+        &mut model,
+        Event::PlaylistEpisodesRead {
+            seq,
+            result: Box::new(StorageResult::ResolverEpisodes(three())),
+        },
+    );
+    let effects = send(
+        &mut model,
+        Event::PlaylistEpisodeFetched {
+            seq,
+            result: Box::new(StorageResult::Episode(full("a3", "a"))),
+        },
+    );
+
+    let active = model.active_playback.as_ref().expect("still playing");
+    assert_eq!(active.source, EpisodeSource::Playlist { id: "q".into() });
+    assert_eq!(
+        saved_source(&effects),
+        Some(EpisodeSource::Playlist { id: "q".into() })
+    );
+    assert!(load_ops(&effects).is_empty());
+    assert!(active.is_playing);
+}
+
+#[test]
+fn the_play_control_of_the_active_playlist_resumes_it_and_reads_nothing() {
+    // ADR-0029: pressing play on a playlist that is already active resumes it.
+    let mut model = plain();
+    playing(&mut model, "p", "a2", "a", &three());
+    send(&mut model, Event::Pause);
+
+    let effects = send(
+        &mut model,
+        Event::PlayFromPlaylist {
+            playlist_id: "p".into(),
+            episode_id: None,
+            route_json: None,
+        },
+    );
+
+    assert!(requests_read(&effects).is_none());
+    assert!(player_ops(&effects)
+        .iter()
+        .any(|op| matches!(op, PlayerOperation::Play)));
+    assert_eq!(active_id(&model), Some("a2"));
+    assert!(model.active_playback.as_ref().expect("active").is_playing);
+}
+
+#[test]
+fn the_play_control_of_the_active_playlist_retries_after_a_failed_move_on() {
+    let mut model = waiting();
+
+    let effects = send(
+        &mut model,
+        Event::PlayFromPlaylist {
+            playlist_id: "p".into(),
+            episode_id: None,
+            route_json: None,
+        },
+    );
+
+    // The move-on is resolved again (the advance read), not a fresh start at the first episode.
+    assert!(requests_read(&effects).is_some());
+    assert!(model.advance.is_some());
+    assert!(model.playlist_play.is_none());
+}
+
+#[test]
+fn the_play_control_of_a_playlist_that_is_not_active_still_starts_at_its_first_episode() {
+    let mut model = model_with(vec![
+        playlist("p", vec![show("a")], vec![]),
+        playlist("q", vec![show("b")], vec![]),
+    ]);
+    playing(&mut model, "p", "a3", "a", &three());
+
+    let effects = send(
+        &mut model,
+        Event::PlayFromPlaylist {
+            playlist_id: "q".into(),
+            episode_id: None,
+            route_json: None,
+        },
+    );
+
+    assert_eq!(requests_read(&effects), Some(Some(vec!["b".to_string()])));
+    assert!(model.playlist_play.is_some());
+}
+
+#[test]
+fn a_successor_that_is_another_copy_of_the_finished_episode_starts_from_the_top() {
+    // The same one-episode show twice, so the episode occurs twice (no Deduplicate).
+    let p = playlist("p", vec![show("a"), show("a")], vec![]);
+    let mut model = model_with(vec![p]);
+    let first = PlaybackRoute::from_playlist_steps([(
+        "p".to_string(),
+        model.playlists[0].sources[0].id.clone(),
+    )]);
+    let rows = vec![row("a1", "a", 10)];
+    playing_by(&mut model, "p", "a1", "a", &rows, Some(&first));
+    ended(&mut model);
+    let effects = read(&mut model, rows);
+    assert_eq!(requests_episode(&effects).as_deref(), Some("a1"));
+
+    // What storage returns for the successor is the old state: in progress, near the end.
+    let mut stale = full("a1", "a");
+    stale.playback_status = PlaybackStatus::InProgress;
+    stale.playback_position_secs = Some(590);
+    let effects = fetched(&mut model, stale);
+
+    assert!(marks_played(&effects, "a1"));
+    let starts: Vec<u32> = player_ops(&effects)
+        .into_iter()
+        .filter_map(|op| match op {
+            PlayerOperation::Load { start_secs, .. } => Some(start_secs),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(starts, vec![0], "the second copy starts again from the top");
+    let active = model.active_playback.as_ref().expect("a1 playing again");
+    assert_ne!(active.route, first, "and by its own route");
+}
+
+// --- review 03: the listener's pause during a move-on ---
+
+fn cued_not_started(model: &Model, effects: &[Effect], episode: &str) {
+    let active = model
+        .active_playback
+        .as_ref()
+        .expect("the successor is active");
+    assert_eq!(active.episode.id, episode);
+    assert!(!active.is_playing, "it is cued, paused");
+    assert!(player_ops(effects).iter().any(|op| matches!(
+        op,
+        PlayerOperation::Load {
+            autoplay: false,
+            ..
+        }
+    )));
+    assert!(!player_ops(effects)
+        .iter()
+        .any(|op| matches!(op, PlayerOperation::Load { autoplay: true, .. })));
+}
+
+#[test]
+fn a_pause_while_the_list_is_being_read_cues_the_successor_paused() {
+    let mut model = plain();
+    playing(&mut model, "p", "a3", "a", &three());
+    ended(&mut model);
+
+    send(&mut model, Event::Pause);
+    read(&mut model, three());
+    let effects = fetched(&mut model, full("a2", "a"));
+
+    cued_not_started(&model, &effects, "a2");
+    // The finished episode is still marked played, and the move-on is not abandoned.
+    assert!(marks_played(&effects, "a3"));
+    assert!(model.advance.is_none());
+}
+
+#[test]
+fn a_pause_while_the_successor_is_being_read_cues_it_paused() {
+    let mut model = plain();
+    playing(&mut model, "p", "a3", "a", &three());
+    ended(&mut model);
+    read(&mut model, three());
+
+    let effects = send(&mut model, Event::Pause);
+    // Nothing is sent to the engine: the item has ended, so there is nothing to pause.
+    assert!(player_ops(&effects).is_empty());
+    let effects = fetched(&mut model, full("a2", "a"));
+
+    cued_not_started(&model, &effects, "a2");
+}
+
+#[test]
+fn a_system_interruption_during_a_move_on_cues_the_successor_paused_too() {
+    for resumable in [true, false] {
+        let mut model = plain();
+        playing(&mut model, "p", "a3", "a", &three());
+        ended(&mut model);
+        read(&mut model, three());
+
+        send(&mut model, Event::Interrupted { resumable });
+        let effects = fetched(&mut model, full("a2", "a"));
+
+        cued_not_started(&model, &effects, "a2");
+    }
+}
+
+#[test]
+fn a_cued_successor_plays_when_the_listener_presses_play() {
+    let mut model = plain();
+    playing(&mut model, "p", "a3", "a", &three());
+    ended(&mut model);
+    send(&mut model, Event::Pause);
+    read(&mut model, three());
+    fetched(&mut model, full("a2", "a"));
+
+    let effects = send(&mut model, Event::Play);
+
+    assert!(model.active_playback.as_ref().expect("a2").is_playing);
+    assert!(player_ops(&effects)
+        .iter()
+        .any(|op| matches!(op, PlayerOperation::Play)));
+}
+
+#[test]
+fn without_a_pause_the_successor_still_starts_playing() {
+    let mut model = plain();
+    playing(&mut model, "p", "a3", "a", &three());
+    ended(&mut model);
+    read(&mut model, three());
+
+    let effects = fetched(&mut model, full("a2", "a"));
+
+    assert!(model.active_playback.as_ref().expect("a2").is_playing);
+    assert!(player_ops(&effects)
+        .iter()
+        .any(|op| matches!(op, PlayerOperation::Load { autoplay: true, .. })));
+}
+
+#[test]
+fn seeking_and_skipping_while_a_move_on_is_reading_do_nothing() {
+    let mut model = plain();
+    playing(&mut model, "p", "a3", "a", &three());
+    ended(&mut model);
+
+    for event in [Event::SeekTo(10), Event::SkipBack, Event::SkipForward] {
+        let effects = send(&mut model, event);
+        assert!(player_ops(&effects).is_empty());
+        assert!(storage_ops(&effects).is_empty());
+    }
+    assert!(model.advance.is_some());
+}
+
+// --- review 03: an unreadable route on restore ---
+
+fn restored_with_route(route_json: &str) -> Model {
+    let mut model = plain();
+    let mut episode = full("a3", "a");
+    episode.playback_status = PlaybackStatus::InProgress;
+    episode.playback_position_secs = Some(30);
+    send(
+        &mut model,
+        Event::PlayContextLoaded(Box::new(StorageResult::PlayContext {
+            episode,
+            source: EpisodeSource::Playlist { id: "p".into() },
+            route_json: route_json.to_string(),
+        })),
+    );
+    send(&mut model, Event::Play);
+    model
+}
+
+#[test]
+fn an_episode_restored_with_an_unreadable_route_still_moves_on_after_its_first_copy() {
+    for damaged in [
+        "not json",
+        r#"[{"Playlist":{"playlist_id":"p","entry_id":"x"}},"Queue"]"#,
+    ] {
+        let mut model = restored_with_route(damaged);
+        assert!(model
+            .active_playback
+            .as_ref()
+            .expect("restored")
+            .route
+            .steps()
+            .is_empty());
+
+        ended(&mut model);
+        let effects = read(&mut model, three());
+
+        assert_eq!(
+            requests_episode(&effects).as_deref(),
+            Some("a2"),
+            "route {damaged}"
+        );
+    }
+}
+
+#[test]
+fn an_unreadable_route_still_ends_playback_when_the_episode_is_not_in_the_playlist() {
+    let mut model = restored_with_route("not json");
+    ended(&mut model);
+
+    let effects = read(&mut model, vec![row("a1", "a", 10), row("a2", "a", 20)]);
+
+    assert!(model.active_playback.is_none());
+    assert!(requests_episode(&effects).is_none());
+}
+
+#[test]
+fn an_unreadable_route_still_holds_the_episode_against_a_status_filter() {
+    let not_played = PlaylistRule::PlaybackStatus {
+        statuses: vec![PlaylistStatus::NotPlayed],
+        polarity: Polarity::Include,
+    };
+    let mut model = model_with(vec![playlist("p", vec![show("a")], vec![not_played])]);
+    let mut episode = full("a3", "a");
+    episode.playback_status = PlaybackStatus::InProgress;
+    send(
+        &mut model,
+        Event::PlayContextLoaded(Box::new(StorageResult::PlayContext {
+            episode,
+            source: EpisodeSource::Playlist { id: "p".into() },
+            route_json: "not json".into(),
+        })),
+    );
+    send(&mut model, Event::Play);
+    ended(&mut model);
+
+    // a3 is marked played in the rows; the anchor, with no route, still finds and holds it.
+    let mut rows = three();
+    rows[2].playback_status = PlaybackStatus::Played;
+    let effects = read(&mut model, rows);
+
+    assert_eq!(requests_episode(&effects).as_deref(), Some("a2"));
+}
