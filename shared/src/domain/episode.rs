@@ -52,7 +52,8 @@ pub struct Episode {
 }
 
 /// What resolving a playlist needs to know about an episode, and nothing more: which show it
-/// is from, when it came out, its title (for the Title filter) and how far along it is.
+/// is from, when it came out, its title (for the Title filter), how long it is, how far along it
+/// is, and whether it is downloaded (for a playlist's counts).
 /// Descriptions, files and artwork are most of an [`Episode`] and are left out so that a
 /// resolution over a large library does not move them across the shell boundary
 /// (ADR-0056). Once an episode is chosen, playback reads the whole thing by id.
@@ -62,6 +63,10 @@ pub struct ResolverEpisode {
     pub subscription_id: String,
     pub title: String,
     pub pub_date: Option<i64>,
+    /// For a playlist's playtime. `None` when the feed gave none, and then it counts as zero.
+    pub duration_secs: Option<u32>,
     pub playback_status: PlaybackStatus,
     pub playback_position_secs: Option<u32>,
+    /// For "ready to play" (downloaded) counts, and later the Download status filter.
+    pub download_status: DownloadStatus,
 }

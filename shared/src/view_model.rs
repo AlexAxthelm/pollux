@@ -107,6 +107,18 @@ pub struct PlaylistNoticeView {
     pub message: String,
 }
 
+/// What a playlist row shows beside its name: how many episodes, how long, and how much of
+/// that is ready to play (downloaded). Counted per occurrence, as the list would play, so an
+/// episode that occurs twice counts twice. An episode with no known duration counts as zero
+/// seconds.
+#[derive(Facet, Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PlaylistStats {
+    pub episode_count: u32,
+    pub total_secs: u64,
+    pub ready_count: u32,
+    pub ready_secs: u64,
+}
+
 /// One playlist as the library lists it.
 #[derive(Facet, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct PlaylistSummary {
@@ -114,6 +126,13 @@ pub struct PlaylistSummary {
     pub name: String,
     /// A convenience playlist: ready-made, with no config menu, and never edited or deleted.
     pub system: bool,
+    /// The row's numbers, once they have been worked out; `None` while they are pending (the
+    /// shell shows a placeholder of the same size, US-0241) or if they failed. They are worked
+    /// out when the library is shown, so a row keeps its last numbers while it recounts.
+    pub stats: Option<PlaylistStats>,
+    /// The numbers could not be worked out for this playlist: it could not be resolved, or the
+    /// read failed. The row shows a small error state.
+    pub stats_failed: bool,
     /// False for a playlist this build could not read (written by a newer build). It is
     /// listed so it is not silently missing, and the shell should not offer to play or edit
     /// it (ADR-0055, draft).

@@ -15,6 +15,7 @@ use crate::domain::{DownloadStatus, Episode, EpisodeSortOrder, Subscription};
 use crate::effect::Effect;
 use crate::feed_parser::{now_unix, parse_feed};
 use crate::html::strip_html_preview;
+use crate::library_stats;
 use crate::model::{DownloadProgress, Model, QueuedDownload};
 use crate::player;
 use crate::playlist_advance;
@@ -45,6 +46,7 @@ impl App for Pollux {
         match event {
             Event::Started => {
                 model.loading = true;
+                model.playlists_loading = true;
                 model.settings_load_pending = true;
                 // Interrupted downloads are deliberately NOT resumed here: the core is
                 // also created when iOS launches the app in the background (for a
@@ -97,7 +99,9 @@ impl App for Pollux {
                     model.auto_refresh_pending = false;
                     enqueue_due_refreshes(model);
                 }
-                maybe_start_next_refresh(model).and(render())
+                maybe_start_next_refresh(model)
+                    .and(library_stats::maybe_request(model))
+                    .and(render())
             }
             Event::PendingDownloadsLoaded(result) => {
                 // Rebuild the queue from downloads a prior session left in flight and
@@ -705,7 +709,14 @@ impl App for Pollux {
                 player::on_response(model, session, *result)
             }
             Event::PlayContextLoaded(result) => player::on_context_loaded(model, *result),
-            Event::PlaylistsLoaded(result) => playlists::on_loaded(model, *result),
+            Event::PlaylistsLoaded(result) => {
+                let loaded = playlists::on_loaded(model, *result);
+                loaded.and(library_stats::maybe_request(model))
+            }
+            Event::LibraryShown => library_stats::on_shown(model),
+            Event::LibraryEpisodesRead { seq, result } => {
+                library_stats::on_read(model, seq, *result)
+            }
             Event::PlayFromPlaylist {
                 playlist_id,
                 episode_id,
@@ -775,7 +786,8 @@ impl App for Pollux {
         ViewModel {
             library: LibraryView {
                 subscriptions,
-                loading: model.loading,
+                // One go (US-0241): the list waits for the shows and the playlists both.
+                loading: model.loading || model.playlists_loading,
                 error: model.error.clone(),
                 refreshing: model.refreshing.is_some() || !model.refresh_queue.is_empty(),
                 playlists: playlists::summaries(model),
@@ -1493,6 +1505,14 @@ pub enum Event {
     SettingsLoaded(Box<StorageResult>),
     /// Every playlist the user has saved, loaded at launch.
     PlaylistsLoaded(Box<StorageResult>),
+    /// The library is on screen, or a refresh finished while it was: work out the numbers on
+    /// its playlist rows again (ADR-0058). More triggers can send this later.
+    LibraryShown,
+    /// The episodes the library's playlists need to be counted, for the read numbered `seq`.
+    LibraryEpisodesRead {
+        seq: u32,
+        result: Box<StorageResult>,
+    },
     /// The listener pressed play on a playlist, or on an episode in it. `episode_id` is the
     /// episode to start with (`None` for the playlist's own play control, which starts at the
     /// first). `route_json` is the route of the row they pressed, exactly as the playlist view

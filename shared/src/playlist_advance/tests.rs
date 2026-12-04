@@ -32,8 +32,10 @@ fn row(id: &str, show: &str, date: i64) -> ResolverEpisode {
         subscription_id: show.to_string(),
         title: id.to_string(),
         pub_date: Some(date),
+        duration_secs: None,
         playback_status: PlaybackStatus::Unplayed,
         playback_position_secs: None,
+        download_status: crate::domain::DownloadStatus::NotDownloaded,
     }
 }
 

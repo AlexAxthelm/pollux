@@ -108,6 +108,26 @@ pub fn required_shows(playlists: &HashMap<String, Playlist>, root: &str) -> Requ
     RequiredShows::Only(shows)
 }
 
+/// The shows to read so that every playlist in `playlists` can be resolved from one answer
+/// (the library's rows, ADR-0058): every show if any playlist has an All shows source, else the
+/// union of the shows they name. A playlist an included one points to is itself in the map, so
+/// each source is looked at directly and nothing is walked.
+pub fn required_shows_for_all(playlists: &HashMap<String, Playlist>) -> RequiredShows {
+    let mut shows = BTreeSet::new();
+    for playlist in playlists.values() {
+        for entry in &playlist.sources {
+            match &entry.source {
+                PlaylistSource::Subscription { id } => {
+                    shows.insert(id.clone());
+                }
+                PlaylistSource::AllShows => return RequiredShows::All,
+                PlaylistSource::Playlist { .. } => {}
+            }
+        }
+    }
+    RequiredShows::Only(shows)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResolveError {
     /// The playlist asked for does not exist.
@@ -604,8 +624,10 @@ mod tests {
             subscription_id: subscription.to_string(),
             title: id.to_string(),
             pub_date,
+            duration_secs: None,
             playback_status: PlaybackStatus::Unplayed,
             playback_position_secs: None,
+            download_status: crate::domain::DownloadStatus::NotDownloaded,
         }
     }
 
@@ -1862,6 +1884,30 @@ mod tests {
                 .collect(),
         );
         assert_eq!(required_shows(&g, "p0"), only(&["end"]));
+    }
+
+    #[test]
+    fn the_shows_for_all_playlists_are_the_union_of_the_shows_they_name() {
+        let g = graph(vec![
+            playlist("p", vec![show("a"), show("b")], vec![]),
+            playlist("q", vec![show("b"), show("c"), included("p")], vec![]),
+        ]);
+        assert_eq!(required_shows_for_all(&g), only(&["a", "b", "c"]));
+    }
+
+    #[test]
+    fn any_all_shows_source_among_the_playlists_needs_every_show() {
+        let g = graph(vec![
+            playlist("p", vec![show("a")], vec![]),
+            playlist("q", vec![all_shows()], vec![]),
+        ]);
+        assert_eq!(required_shows_for_all(&g), RequiredShows::All);
+        assert_eq!(required_shows_for_all(&g).ids(), None);
+    }
+
+    #[test]
+    fn no_playlists_need_no_shows() {
+        assert_eq!(required_shows_for_all(&graph(vec![])), only(&[]));
     }
 
     #[test]

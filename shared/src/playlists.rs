@@ -73,6 +73,8 @@ pub(crate) fn load_all() -> Cmd {
 }
 
 pub(crate) fn on_loaded(model: &mut Model, result: StorageResult) -> Cmd {
+    // Answered, whether or not the read worked: the list no longer waits for it.
+    model.playlists_loading = false;
     match result {
         StorageResult::Playlists(stored) => {
             model.playlists.clear();
@@ -119,16 +121,23 @@ pub(crate) fn playlist_graph(model: &Model) -> HashMap<String, Playlist> {
 /// shows are; locale-aware collation is `library-ordering`). The convenience playlists are
 /// among them, flagged. Putting them in an order of the user's own is a later feature.
 pub(crate) fn summaries(model: &Model) -> Vec<PlaylistSummary> {
-    let readable = all_playlists(model).map(|p| PlaylistSummary {
-        id: p.id.clone(),
-        name: p.name.clone(),
-        system: p.is_system(),
-        readable: true,
+    let readable = all_playlists(model).map(|p| {
+        let (stats, stats_failed) = crate::library_stats::row(model, &p.id);
+        PlaylistSummary {
+            id: p.id.clone(),
+            name: p.name.clone(),
+            system: p.is_system(),
+            stats,
+            stats_failed,
+            readable: true,
+        }
     });
     let unreadable = model.unreadable_playlists.iter().map(|p| PlaylistSummary {
         id: p.id.clone(),
         name: p.name.clone(),
         system: false,
+        stats: None,
+        stats_failed: false,
         readable: false,
     });
     let mut all: Vec<PlaylistSummary> = readable.chain(unreadable).collect();

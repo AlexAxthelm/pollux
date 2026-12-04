@@ -6,6 +6,7 @@ pub mod effect;
 mod feed_parser;
 pub mod ffi;
 mod html;
+mod library_stats;
 pub mod model;
 mod player;
 mod playlist_advance;
@@ -23,7 +24,7 @@ pub use domain::*;
 pub use settings::{SavedSettings, SettingChange, SettingsScope};
 pub use theme::{Base16Palette, ThemeId, ThemeMode, ThemeView};
 pub use view_model::{
-    LibraryView, PlaylistNoticeView, PlaylistSummary, SettingValue, SettingsView,
+    LibraryView, PlaylistNoticeView, PlaylistStats, PlaylistSummary, SettingValue, SettingsView,
     SubscriptionSummary, ViewModel,
 };
 

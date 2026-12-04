@@ -32,6 +32,8 @@ Summary stats show:
 
 ### Compact View
 
+*As built (the core side):* each row's numbers come from the core as `PlaylistSummary.stats` (episode count, total playtime, and the same for what is ready to play), pending until they arrive and kept while they recount; see [[playlists]], "As built". The screens that draw them are not built yet.
+
 For use in menus and selection flows:
 - Icon (or tiled album art)
 - Playlist title

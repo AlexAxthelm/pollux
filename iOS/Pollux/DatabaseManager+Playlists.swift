@@ -76,7 +76,8 @@ extension DatabaseManager {
     /// orders them. A show with no episodes, or an unknown id, adds nothing.
     func listEpisodesForResolution(subscriptionIds: [String]?) throws -> StorageResult {
         let columns = """
-        id, subscription_id, title, pub_date, playback_status, playback_position_secs
+        id, subscription_id, title, pub_date, duration_secs, playback_status,
+        playback_position_secs, download_status
         """
         let rows = try db.read { db -> [Row] in
             guard let subscriptionIds else {
@@ -97,8 +98,10 @@ extension DatabaseManager {
                     subscriptionId: row["subscription_id"],
                     title: row["title"],
                     pubDate: row["pub_date"],
+                    durationSecs: row["duration_secs"],
                     playbackStatus: Self.playbackStatus(from: row["playback_status"]),
                     playbackPositionSecs: row["playback_position_secs"],
+                    downloadStatus: Self.downloadStatus(from: row["download_status"]),
                 )
             },
         )

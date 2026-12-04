@@ -4,6 +4,7 @@ use crate::capabilities::player::MediaSource;
 use crate::domain::{
     Episode, EpisodeSortOrder, EpisodeSource, PlaybackRoute, Playlist, Subscription,
 };
+use crate::library_stats::RowStats;
 use crate::playlist_advance::{Advance, AdvanceRetry};
 use crate::playlists::{PendingPlaylistPlay, PlaylistNotice, UnreadablePlaylist};
 use crate::settings::{SettingChange, Settings, SettingsScope};
@@ -28,6 +29,16 @@ pub struct Model {
     pub playlist_play: Option<PendingPlaylistPlay>,
     pub playlist_play_seq: u32,
     pub playlist_notice: Option<PlaylistNotice>,
+    // The numbers on the library's playlist rows (ADR-0058), by playlist id, worked out from one
+    // read when the library is shown. `library_stats_wanted` is set by the shell asking and
+    // cleared when the read is sent, which waits until the shows and the playlists have both
+    // loaded; `library_stats_seq` numbers the reads, and an answer to any but the latest is
+    // dropped. `playlists_loading` is true from `Started` until the playlists read answers, so
+    // the library list can appear in one go (US-0241).
+    pub library_stats: HashMap<String, RowStats>,
+    pub library_stats_wanted: bool,
+    pub library_stats_seq: u32,
+    pub playlists_loading: bool,
     // Moving on when a playlist episode ends (ADR-0049): `advance` is the resolution in flight,
     // and `advance_retry` is the wait after one that failed, where Play tries again. Neither is
     // saved. See `playlist_advance.rs`.

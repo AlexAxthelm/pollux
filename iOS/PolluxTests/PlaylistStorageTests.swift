@@ -202,6 +202,20 @@ struct PlaylistStorageTests {
         #expect(started?.title == "Title a2")
         #expect(started?.subscriptionId == "a")
         #expect(started?.pubDate == 100)
+        // What a playlist's playtime and "ready to play" counts need.
+        #expect(started?.durationSecs == 600)
+        #expect(started?.downloadStatus == .notDownloaded)
+    }
+
+    @Test func `resolution rows carry the download status`() async throws {
+        let db = try makeManager()
+        try await seedShows(db)
+        try await db.execute(.updateDownloadState(
+            episodeId: "a1", status: .downloaded, localPath: "/tmp/a1.mp3", sizeBytes: 10,
+        ))
+        let rows = try await resolverRows(db, ["a"])
+        #expect(rows.first { $0.id == "a1" }?.downloadStatus == .downloaded)
+        #expect(rows.first { $0.id == "a2" }?.downloadStatus == .notDownloaded)
     }
 
     @Test func `resolution with no show list reads every show`() async throws {
