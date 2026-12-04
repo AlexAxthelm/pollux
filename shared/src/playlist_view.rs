@@ -111,8 +111,18 @@ impl OpenPlaylist {
     }
 }
 
-/// The page is opened (the shell sends this when it appears): resolve the playlist.
+/// The page is opened (the shell sends this when it appears): resolve the playlist. A page
+/// that is already open for it is refreshed instead.
 pub(crate) fn open(model: &mut Model, playlist_id: String) -> Cmd {
+    // The same page opened again (SwiftUI shows a screen again when the one pushed above it is
+    // popped) is refreshed, not started over: what is on it stays while it is read again.
+    if model
+        .playlist_view
+        .as_ref()
+        .is_some_and(|open| open.playlist_id == playlist_id)
+    {
+        return refresh_if_open(model).and(render());
+    }
     model.playlist_view_seq += 1;
     let seq = model.playlist_view_seq;
     if find_playlist(model, &playlist_id).is_none() {
@@ -410,6 +420,7 @@ pub(crate) fn view(model: &Model) -> PlaylistDetailView {
                 index: u32::try_from(row.index).unwrap_or(u32::MAX),
                 episode_id: row.episode_id.clone(),
                 title: row.title.clone(),
+                subscription_id: row.subscription_id.clone(),
                 show_title: show_title.to_string(),
                 artwork_url: row
                     .artwork_url

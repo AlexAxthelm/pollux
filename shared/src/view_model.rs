@@ -173,6 +173,8 @@ pub struct PlaylistRowView {
     pub index: u32,
     pub episode_id: String,
     pub title: String,
+    /// The show the episode is from, so the shell can open the episode through it.
+    pub subscription_id: String,
     pub show_title: String,
     /// The episode's own art, else its show's; the shell supplies the placeholder.
     pub artwork_url: Option<String>,

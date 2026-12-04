@@ -1,0 +1,69 @@
+import App
+import Testing
+
+@testable import Pollux
+
+private func stats(
+    count: UInt32 = 0, total: UInt64 = 0, ready: UInt32 = 0, readySecs: UInt64 = 0,
+) -> PlaylistStats {
+    PlaylistStats(episodeCount: count, totalSecs: total, readyCount: ready, readySecs: readySecs)
+}
+
+private func summary(
+    stats: PlaylistStats? = nil, failed: Bool = false, readable: Bool = true,
+) -> PlaylistSummary {
+    PlaylistSummary(
+        id: "p", name: "Mix", system: false, stats: stats, statsFailed: failed, readable: readable)
+}
+
+struct PlaylistFormattingTests {
+    @Test func `an empty playlist reads as empty`() {
+        #expect(PlaylistFormatting.summaryLine(stats()) == "Empty")
+    }
+
+    @Test func `the line gives the count and the total playtime`() {
+        #expect(PlaylistFormatting.summaryLine(stats(count: 42, total: 66600)) == "42 episodes · 18h 30m")
+    }
+
+    @Test func `one episode is singular`() {
+        #expect(PlaylistFormatting.summaryLine(stats(count: 1, total: 2700)) == "1 episode · 45m")
+    }
+
+    @Test func `what is downloaded is added as ready playtime`() {
+        let line = PlaylistFormatting.summaryLine(
+            stats(count: 42, total: 66600, ready: 12, readySecs: 18600))
+        #expect(line == "42 episodes · 18h 30m · 5h 10m ready")
+    }
+
+    @Test func `episodes with no known duration still count`() {
+        #expect(PlaylistFormatting.summaryLine(stats(count: 3)) == "3 episodes")
+        // Ready episodes with no duration say how many instead of a time.
+        let line = PlaylistFormatting.summaryLine(stats(count: 3, ready: 2))
+        #expect(line == "3 episodes · 2 ready")
+    }
+
+    @Test func `a very long playtime does not overflow`() {
+        let line = PlaylistFormatting.summaryLine(stats(count: 1, total: UInt64.max))
+        #expect(line.hasPrefix("1 episode · "))
+    }
+
+    @Test func `the placeholder is as wide as a real line so a row does not change size`() {
+        let real = PlaylistFormatting.summaryLine(
+            stats(count: 142, total: 666_000, ready: 12, readySecs: 18600))
+        // The placeholder is at least as long as a realistic line, never shorter.
+        #expect(PlaylistFormatting.placeholderLine.count >= real.count)
+    }
+
+    @Test func `voiceover reads the numbers, or why there are none`() {
+        #expect(PlaylistFormatting.accessibilityValue(for: summary()) == "Counting episodes")
+        #expect(
+            PlaylistFormatting.accessibilityValue(for: summary(stats: stats(count: 2, total: 600)))
+                == "2 episodes · 10m")
+        #expect(
+            PlaylistFormatting.accessibilityValue(for: summary(failed: true))
+                == "Couldn't count the episodes")
+        #expect(
+            PlaylistFormatting.accessibilityValue(for: summary(readable: false))
+                == "Needs a newer version of Pollux")
+    }
+}

@@ -402,6 +402,31 @@ fn an_unreadable_playlist_has_no_numbers_and_is_not_marked_failed() {
 }
 
 #[test]
+fn subscribing_to_a_feed_counts_the_rows_again_without_the_library_reappearing() {
+    // The library is on screen when a feed is added, so nothing else would trigger a recount.
+    let mut model = ready_model(vec![]);
+    send(&mut model, Event::LibraryShown);
+    answer(&mut model, rows_for_two_shows());
+
+    let effects = send(
+        &mut model,
+        Event::FeedSaved(Box::new(StorageResult::Subscription(sub("c", "Gamma")))),
+    );
+
+    assert_eq!(reads(&effects), vec![None]);
+}
+
+#[test]
+fn a_feed_that_failed_to_save_does_not_trigger_a_recount() {
+    let mut model = ready_model(vec![]);
+    let effects = send(
+        &mut model,
+        Event::FeedSaved(Box::new(StorageResult::Error("db locked".into()))),
+    );
+    assert!(reads(&effects).is_empty());
+}
+
+#[test]
 fn the_list_loads_in_one_go() {
     // US-0241: the library is loading until the shows and the playlists have both answered.
     let mut model = Model::default();

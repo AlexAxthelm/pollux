@@ -226,6 +226,22 @@ fn opening_a_playlist_reads_the_shows_it_reaches_and_waits() {
 }
 
 #[test]
+fn opening_the_page_that_is_already_open_refreshes_it_and_keeps_its_rows() {
+    let mut model = page_of_a(3);
+    batch_read(&mut model, 0, &newest_first(3));
+    assert_eq!(page(&model).rows.len(), 3);
+
+    let effects = open_page(&mut model, "p");
+
+    // Read again, with what was on the page left in place.
+    assert_eq!(resolution_reads(&effects).len(), 1);
+    let view = page(&model);
+    assert_eq!(view.status, PlaylistViewStatus::Ready);
+    assert_eq!(view.rows.len(), 3);
+    assert_eq!(view.total, 3);
+}
+
+#[test]
 fn a_convenience_playlist_opens_too() {
     let mut model = model_with(vec![]);
     let effects = open_page(&mut model, ALL_SUBSCRIPTIONS_ID);
@@ -280,6 +296,7 @@ fn a_batch_becomes_rows_with_their_index_show_and_route() {
     assert_eq!(first.index, 0);
     assert_eq!(first.episode_id, "ep00002");
     assert_eq!(first.show_title, "Alpha");
+    assert_eq!(first.subscription_id, "a");
     // No art of its own, so it takes the show's.
     assert_eq!(
         first.artwork_url.as_deref(),
@@ -682,7 +699,9 @@ fn a_new_feed_saved_resolves_the_open_page_again() {
             "c", "Gamma", None,
         )))),
     );
-    assert_eq!(resolution_reads(&effects).len(), 1);
+    // One read for the open page, and one for the library's recount (a new feed changes what
+    // every playlist holds).
+    assert_eq!(resolution_reads(&effects).len(), 2);
 }
 
 #[test]

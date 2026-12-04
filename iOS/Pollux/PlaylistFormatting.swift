@@ -1,0 +1,56 @@
+import App
+import Foundation
+
+/// How a playlist's numbers read on a row and in the page header. The core owns the numbers
+/// (`PlaylistStats`); the words for them are a shell concern, kept here so they can be
+/// unit-tested without SwiftUI, like `EpisodeFormatting`.
+enum PlaylistFormatting {
+    /// "42 episodes · 18h 30m", or "1 episode · 45m". With nothing in it, "Empty". When some
+    /// of it is downloaded, " · 5h 10m ready" follows: the playtime ready to play without a
+    /// connection. One line, so a row that is still being counted can hold the same space.
+    static func summaryLine(_ stats: PlaylistStats) -> String {
+        guard stats.episodeCount > 0 else { return "Empty" }
+        var parts = [episodeCountText(stats.episodeCount)]
+        if let total = duration(stats.totalSecs) {
+            parts.append(total)
+        }
+        var line = parts.joined(separator: " · ")
+        if stats.readyCount > 0 {
+            let ready = duration(stats.readySecs) ?? "\(stats.readyCount)"
+            line += " · \(ready) ready"
+        }
+        return line
+    }
+
+    /// "1 episode", "42 episodes".
+    static func episodeCountText(_ count: UInt32) -> String {
+        count == 1 ? "1 episode" : "\(count) episodes"
+    }
+
+    /// Text of about the width of a real summary line, drawn redacted while a row's numbers
+    /// are still being worked out, so the row does not change size when they arrive
+    /// (US-0241).
+    static let placeholderLine = "000 episodes · 00h 00m · 00h 00m ready"
+
+    /// The line for a row whose numbers could not be worked out.
+    static let failedLine = "Couldn't count the episodes"
+
+    /// The line for a playlist this version of the app cannot read.
+    static let unreadableLine = "Needs a newer version of Pollux"
+
+    /// What VoiceOver reads for a row: the name, then its numbers or why it has none.
+    static func accessibilityValue(for playlist: PlaylistSummary) -> String {
+        if !playlist.readable {
+            return unreadableLine
+        }
+        if playlist.statsFailed {
+            return failedLine
+        }
+        guard let stats = playlist.stats else { return "Counting episodes" }
+        return summaryLine(stats)
+    }
+
+    private static func duration(_ seconds: UInt64) -> String? {
+        EpisodeFormatting.formatDuration(UInt32(clamping: seconds))
+    }
+}

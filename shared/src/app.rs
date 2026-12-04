@@ -201,6 +201,9 @@ impl App for Pollux {
             },
             Event::FeedSaved(result) => {
                 model.loading = false;
+                // A new subscription changes what every playlist holds, so the library's rows
+                // are counted again (ADR-0058: a trigger beyond the library appearing).
+                let mut recount = Command::done();
                 match *result {
                     StorageResult::Subscription(sub) => {
                         if let Some(pos) = model.subscriptions.iter().position(|s| s.id == sub.id) {
@@ -209,13 +212,16 @@ impl App for Pollux {
                             model.subscriptions.push(sub);
                         }
                         model.error = None;
+                        recount = library_stats::on_shown(model);
                     }
                     StorageResult::Error(e) => model.error = Some(e),
                     unexpected => {
                         model.error = Some(format!("unexpected storage result: {unexpected:?}"))
                     }
                 }
-                playlist_view::refresh_if_open(model).and(render())
+                playlist_view::refresh_if_open(model)
+                    .and(recount)
+                    .and(render())
             }
             Event::RefreshSubscription(id) => {
                 enqueue_refresh(model, &id);
