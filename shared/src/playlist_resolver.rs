@@ -1637,6 +1637,48 @@ mod tests {
     }
 
     #[test]
+    fn an_anchor_with_no_route_holds_every_copy_and_moves_on_from_the_first() {
+        // Same library as above, but the anchor has no route (one restored from a route that
+        // would not read), so it cannot say which copy it is.
+        let eps = vec![
+            episode("a1", "a", Some(10)),
+            played(episode("a2", "a", Some(20))),
+        ];
+        let p = playlist("p", vec![show("a"), all_shows()], vec![not_played_filter()]);
+        let lib = library(vec![p], &[("a", eps)]);
+        let anchor = anchor_for("a2", &[]);
+
+        let list = resolve_anchored(&lib, "p", Some(&anchor)).expect("resolves");
+        let a2_copies = list.iter().filter(|o| o.episode.id == "a2").count();
+        // Both copies stay against the status filter, where a routed anchor holds one.
+        assert_eq!(a2_copies, 2);
+        // The copy moved on from is the first one in the list.
+        let first = list
+            .iter()
+            .position(|o| anchor.is_occurrence(o))
+            .expect("found");
+        assert_eq!(list[first].episode.id, "a2");
+        assert!(list[..first].iter().all(|o| o.episode.id != "a2"));
+    }
+
+    #[test]
+    fn an_anchor_with_no_route_holds_the_episode_inside_an_included_playlist_too() {
+        let eps = vec![
+            episode("a1", "a", Some(10)),
+            played(episode("a2", "a", Some(20))),
+        ];
+        let inner = playlist("inner", vec![show("a")], vec![not_played_filter()]);
+        let outer = playlist("outer", vec![included("inner")], vec![]);
+        let lib = library(vec![inner, outer], &[("a", eps)]);
+
+        let loose = anchor_for("a2", &[]);
+        let got = ids(resolve_anchored(&lib, "outer", Some(&loose)));
+        assert!(got.contains(&"a2".to_string()), "got {got:?}");
+        // Unanchored, the played episode is gone.
+        assert!(!ids(resolve(&lib, "outer")).contains(&"a2".to_string()));
+    }
+
+    #[test]
     fn a_status_filter_inside_an_included_playlist_holds_the_anchor_when_the_route_matches() {
         let eps = vec![
             episode("a1", "a", Some(10)),

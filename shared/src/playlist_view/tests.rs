@@ -735,6 +735,117 @@ fn an_episode_that_ends_resolves_the_open_page_once_storage_has_confirmed_the_wr
     assert!(resolution_reads(&again).is_empty());
 }
 
+/// A store that does what the shell does with storage operations: one at a time, in the order
+/// they were asked for. Only the operations these tests need.
+struct FakeStore {
+    rows: Vec<ResolverEpisode>,
+    /// Every operation seen, in order, as a short label.
+    log: Vec<String>,
+}
+
+impl FakeStore {
+    /// Runs the operations in `effects`, in order. Returns the rows each resolution read saw.
+    fn run(&mut self, effects: &[Effect]) -> Vec<Vec<ResolverEpisode>> {
+        let mut reads = Vec::new();
+        for op in storage_ops(effects) {
+            match op {
+                StorageOperation::UpdatePlaybackStatus {
+                    episode_id,
+                    status,
+                    position_secs,
+                } => {
+                    self.log.push(format!("write {episode_id} {status:?}"));
+                    if let Some(row) = self.rows.iter_mut().find(|r| r.id == episode_id) {
+                        row.playback_status = status;
+                        row.playback_position_secs = position_secs;
+                    }
+                }
+                StorageOperation::ListEpisodesForResolution { .. } => {
+                    self.log.push("read".to_string());
+                    reads.push(self.rows.clone());
+                }
+                _ => {}
+            }
+        }
+        reads
+    }
+}
+
+#[test]
+fn a_confirmation_for_an_earlier_write_still_leads_to_a_read_that_sees_the_played_mark() {
+    // The listener pauses, and while that write is out the episode ends. The pause's
+    // confirmation arrives after the end has asked for the played mark, and it is the one that
+    // triggers the re-read. Storage runs operations in order, so the read comes after the
+    // played write and the page must end up showing the episode played, not as it stood.
+    let mut model = page_of_a(3);
+    model.episodes = vec![full("ep00001", "a")];
+    batch_read(&mut model, 0, &newest_first(3));
+    let mut store = FakeStore {
+        rows: episodes_of_a(3),
+        log: Vec::new(),
+    };
+
+    let started = send(&mut model, Event::PlayEpisode("ep00001".into()));
+    store.run(&started);
+    send(
+        &mut model,
+        Event::PlaybackPersisted(Box::new(StorageResult::Success)),
+    );
+    let session = model.active_playback.as_ref().expect("playing").session;
+    send(
+        &mut model,
+        Event::PlayerTick {
+            session,
+            position_secs: 30,
+        },
+    );
+
+    // The pause writes the place and its confirmation is still on its way...
+    let paused = send(&mut model, Event::Pause);
+    store.run(&paused);
+    // ...when the episode ends and asks for the played mark.
+    let ended = send(&mut model, Event::PlayerEnded { session });
+    assert!(resolution_reads(&ended).is_empty());
+    store.run(&ended);
+
+    // Now the pause's confirmation lands.
+    let confirmed = send(
+        &mut model,
+        Event::PlaybackPersisted(Box::new(StorageResult::Success)),
+    );
+    let reads = store.run(&confirmed);
+    assert_eq!(
+        reads.len(),
+        1,
+        "one re-resolve, from the first confirmation"
+    );
+
+    let played_at = store
+        .log
+        .iter()
+        .position(|l| l == "write ep00001 Played")
+        .expect("the played mark was written");
+    let read_at = store.log.iter().position(|l| l == "read").expect("a read");
+    assert!(played_at < read_at, "log: {:?}", store.log);
+
+    // And what that read saw has the episode played.
+    let seen = reads
+        .into_iter()
+        .next()
+        .expect("one read")
+        .into_iter()
+        .find(|r| r.id == "ep00001")
+        .expect("the episode");
+    assert_eq!(seen.playback_status, PlaybackStatus::Played);
+    resolved(&mut model, vec![seen]);
+    let row_status = page(&model)
+        .rows
+        .iter()
+        .find(|r| r.episode_id == "ep00001")
+        .map(|r| r.playback_status.clone());
+    assert_eq!(row_status, Some(PlaybackStatus::Played));
+}
+
 #[test]
 fn a_row_shows_a_play_state_change_at_once() {
     let mut model = page_of_a(3);
