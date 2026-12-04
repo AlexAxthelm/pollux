@@ -19,6 +19,7 @@ use crate::library_stats;
 use crate::model::{DownloadProgress, Model, QueuedDownload};
 use crate::player;
 use crate::playlist_advance;
+use crate::playlist_editor;
 use crate::playlist_view;
 use crate::playlists;
 use crate::settings::{self, SettingChange, SettingsScope};
@@ -724,6 +725,12 @@ impl App for Pollux {
             }
             Event::OpenPlaylist { playlist_id } => playlist_view::open(model, playlist_id),
             Event::ClosePlaylist => playlist_view::close(model),
+            Event::NewPlaylist => playlist_editor::new_blank(model),
+            Event::EditPlaylist { playlist_id } => playlist_editor::edit(model, &playlist_id),
+            Event::RenamePlaylistDraft(name) => playlist_editor::rename(model, name),
+            Event::DiscardPlaylistDraft => playlist_editor::discard(model),
+            Event::SavePlaylistDraft => playlist_editor::save(model),
+            Event::PlaylistSaved(result) => playlist_editor::on_saved(model, &result),
             Event::PlaylistRowsNeeded { from, to } => playlist_view::rows_needed(model, from, to),
             Event::PlaylistViewEpisodesRead { seq, result } => {
                 playlist_view::on_episodes_read(model, seq, *result)
@@ -814,6 +821,7 @@ impl App for Pollux {
             },
             subscription_detail: build_subscription_detail(model),
             playlist_detail: playlist_view::view(model),
+            playlist_editor: playlist_editor::view(model),
             player: player::player_view(model),
             theme: theme_view(model.theme_id, model.theme_mode),
             settings: settings::global_view(model),
@@ -1534,6 +1542,20 @@ pub enum Event {
     },
     /// The playlist's page was closed. Nothing more is read for it.
     ClosePlaylist,
+    /// The listener started a new, blank playlist: open the editor on it (`playlists-editor`).
+    NewPlaylist,
+    /// The listener opened a saved playlist for editing. Ignored for one that cannot be edited.
+    EditPlaylist {
+        playlist_id: String,
+    },
+    /// The name was typed into the editor.
+    RenamePlaylistDraft(String),
+    /// The listener left the editor without saving (the shell has asked about unsaved changes).
+    DiscardPlaylistDraft,
+    /// The listener pressed Save in the editor.
+    SavePlaylistDraft,
+    /// Storage answered the save.
+    PlaylistSaved(Box<StorageResult>),
     /// The shell is scrolling towards rows `from..to` of the open playlist (indices into its
     /// list): read the batches that hold them ahead of the background ones.
     PlaylistRowsNeeded {

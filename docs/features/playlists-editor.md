@@ -15,7 +15,9 @@ depends:
 The playlist editor is the interface for creating and editing a playlist. It combines the
 sources, a stack of rules and a live preview of the resulting episode list.
 
-*Not built yet.* The layout below comes from the user's sketch (November 2026).
+*Partly built: the core, not the screen.* The layout below comes from the user's sketch (November 2026).
+
+**As built (slice 1, core only; `shared/src/playlist_editor.rs`).** The draft lives in the core, as a whole copy of the playlist that the editor's actions change; the saved playlists do not change until Save lands. Events: `NewPlaylist` (blank: no name, no sources, Deduplicate on top), `EditPlaylist { playlist_id }` (a saved, readable playlist; convenience and unreadable ones, and any before the playlists have loaded, do nothing), `RenamePlaylistDraft`, `DiscardPlaylistDraft`, `SavePlaylistDraft`. The view (`PlaylistEditorView`, present while a draft is open) has the name, `is_new`, `dirty` (the shell asks before leaving when it is set), `can_save` (named, changed, no save out), `saving` and `error`. Save trims the name, stores the playlist whole, and when storage confirms updates the saved list in place (a new playlist goes last), closes the editor, and counts the library's rows again and resolves an open page again. A failed save keeps the draft and says "This playlist could not be saved"; Save can be pressed again. While a save is out the draft cannot be changed, replaced or discarded. The draft decision is the user's (draft in the core; the preview will reuse the open page's machinery, with the count after each rule from a traced resolve). *Not built:* the screen, editing sources and rules, the counts, the preview, settings, undo and redo, deleting.
 
 ## Layout
 

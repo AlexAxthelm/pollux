@@ -1,0 +1,299 @@
+//! The playlist editor's draft. See the module docs in `playlist_editor.rs`.
+
+use crux_core::App;
+
+use super::*;
+use crate::domain::{PlaylistSource, PlaylistSourceEntry};
+use crate::Pollux;
+
+fn send(model: &mut Model, event: Event) -> Vec<Effect> {
+    Pollux.update(event, model).effects().collect()
+}
+
+fn storage_ops(effects: &[Effect]) -> Vec<StorageOperation> {
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Storage(r) => Some(r.operation.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn saves(effects: &[Effect]) -> Vec<crate::domain::StoredPlaylist> {
+    storage_ops(effects)
+        .into_iter()
+        .filter_map(|op| match op {
+            StorageOperation::SavePlaylist(p) => Some(p),
+            _ => None,
+        })
+        .collect()
+}
+
+fn saved_ok(model: &mut Model) -> Vec<Effect> {
+    send(
+        model,
+        Event::PlaylistSaved(Box::new(StorageResult::Success)),
+    )
+}
+
+fn editor(model: &Model) -> PlaylistEditorView {
+    Pollux
+        .view(model)
+        .playlist_editor
+        .expect("the editor is open")
+}
+
+fn saved_playlist(id: &str, name: &str) -> Playlist {
+    Playlist {
+        id: id.to_string(),
+        name: name.to_string(),
+        sources: vec![PlaylistSourceEntry::new(PlaylistSource::AllShows)],
+        rules: vec![PlaylistRule::Deduplicate, PlaylistRule::SortBySource],
+    }
+}
+
+fn model_with(playlists: Vec<Playlist>) -> Model {
+    Model {
+        playlists,
+        playlists_loaded: true,
+        subscriptions_loaded: true,
+        ..Model::default()
+    }
+}
+
+#[test]
+fn with_nothing_started_there_is_no_editor() {
+    assert!(Pollux.view(&Model::default()).playlist_editor.is_none());
+}
+
+#[test]
+fn a_blank_playlist_has_no_name_no_sources_and_deduplicate_on_top() {
+    let mut model = model_with(vec![]);
+    send(&mut model, Event::NewPlaylist);
+    let draft = &model.playlist_editor.as_ref().expect("open").draft;
+    assert!(draft.name.is_empty() && draft.sources.is_empty());
+    assert_eq!(draft.rules, vec![PlaylistRule::Deduplicate]);
+    let view = editor(&model);
+    assert!(view.is_new && view.dirty);
+    assert!(!view.can_save, "Save waits for a name");
+}
+
+#[test]
+fn each_blank_playlist_gets_its_own_id() {
+    let mut model = model_with(vec![]);
+    send(&mut model, Event::NewPlaylist);
+    let first = editor(&model).playlist_id;
+    send(&mut model, Event::NewPlaylist);
+    assert_ne!(first, editor(&model).playlist_id);
+}
+
+#[test]
+fn a_name_of_only_spaces_is_not_a_name() {
+    let mut model = model_with(vec![]);
+    send(&mut model, Event::NewPlaylist);
+    send(&mut model, Event::RenamePlaylistDraft("   ".into()));
+    assert!(!editor(&model).can_save);
+    let effects = send(&mut model, Event::SavePlaylistDraft);
+    assert!(saves(&effects).is_empty());
+}
+
+#[test]
+fn saving_stores_the_whole_playlist_with_the_name_trimmed() {
+    let mut model = model_with(vec![]);
+    send(&mut model, Event::NewPlaylist);
+    send(&mut model, Event::RenamePlaylistDraft("  Morning ".into()));
+    assert!(editor(&model).can_save);
+
+    let effects = send(&mut model, Event::SavePlaylistDraft);
+    let stored = saves(&effects);
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].name, "Morning");
+    assert_eq!(stored[0].rules, vec![r#""Deduplicate""#.to_string()]);
+    // The save is out: no second one, and no more changes.
+    assert!(editor(&model).saving && !editor(&model).can_save);
+    assert!(saves(&send(&mut model, Event::SavePlaylistDraft)).is_empty());
+    send(&mut model, Event::RenamePlaylistDraft("Other".into()));
+    assert_eq!(editor(&model).name, "Morning");
+}
+
+#[test]
+fn when_storage_confirms_the_playlist_is_saved_the_editor_closes_and_the_library_recounts() {
+    let mut model = model_with(vec![]);
+    send(&mut model, Event::NewPlaylist);
+    send(&mut model, Event::RenamePlaylistDraft("Morning".into()));
+    send(&mut model, Event::SavePlaylistDraft);
+
+    let effects = saved_ok(&mut model);
+    assert!(Pollux.view(&model).playlist_editor.is_none());
+    assert_eq!(model.playlists.len(), 1);
+    assert_eq!(model.playlists[0].name, "Morning");
+    let summaries = Pollux.view(&model).library.playlists;
+    assert!(summaries.iter().any(|p| p.name == "Morning"));
+    // The numbers on the library's rows are asked for again.
+    assert!(storage_ops(&effects)
+        .iter()
+        .any(|op| matches!(op, StorageOperation::ListEpisodesForResolution { .. })));
+}
+
+#[test]
+fn a_failed_save_keeps_the_draft_says_so_and_can_be_tried_again() {
+    let mut model = model_with(vec![]);
+    send(&mut model, Event::NewPlaylist);
+    send(&mut model, Event::RenamePlaylistDraft("Morning".into()));
+    send(&mut model, Event::SavePlaylistDraft);
+    send(
+        &mut model,
+        Event::PlaylistSaved(Box::new(StorageResult::Error("disk full".into()))),
+    );
+    assert!(model.playlists.is_empty());
+    let view = editor(&model);
+    assert_eq!(view.error.as_deref(), Some(COULDNT_SAVE));
+    assert!(view.can_save && !view.saving);
+
+    assert_eq!(saves(&send(&mut model, Event::SavePlaylistDraft)).len(), 1);
+    // Typing clears the message.
+    send(
+        &mut model,
+        Event::PlaylistSaved(Box::new(StorageResult::Error("x".into()))),
+    );
+    send(&mut model, Event::RenamePlaylistDraft("Evening".into()));
+    assert!(editor(&model).error.is_none());
+}
+
+#[test]
+fn editing_a_saved_playlist_opens_a_copy_that_is_clean_until_changed() {
+    let mut model = model_with(vec![saved_playlist("p", "Mix")]);
+    send(
+        &mut model,
+        Event::EditPlaylist {
+            playlist_id: "p".into(),
+        },
+    );
+    let view = editor(&model);
+    assert!(!view.is_new && !view.dirty && !view.can_save);
+    assert_eq!(view.name, "Mix");
+
+    send(&mut model, Event::RenamePlaylistDraft("Mix 2".into()));
+    assert!(editor(&model).dirty && editor(&model).can_save);
+    // The saved playlist has not changed yet.
+    assert_eq!(model.playlists[0].name, "Mix");
+    // Typing the old name back is no change.
+    send(&mut model, Event::RenamePlaylistDraft("Mix".into()));
+    assert!(!editor(&model).dirty);
+}
+
+#[test]
+fn renaming_keeps_the_sources_and_rules_and_replaces_the_saved_playlist_in_place() {
+    let mut model = model_with(vec![saved_playlist("a", "A"), saved_playlist("b", "B")]);
+    let before = model.playlists[0].clone();
+    send(
+        &mut model,
+        Event::EditPlaylist {
+            playlist_id: "a".into(),
+        },
+    );
+    send(&mut model, Event::RenamePlaylistDraft("Z".into()));
+    let effects = send(&mut model, Event::SavePlaylistDraft);
+    let stored = saves(&effects);
+    assert_eq!(stored[0].sources, before.sources);
+    assert_eq!(stored[0].rules.len(), before.rules.len());
+    saved_ok(&mut model);
+    let names: Vec<&str> = model.playlists.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["Z", "B"]);
+    assert_eq!(model.playlists[0].sources, before.sources);
+}
+
+#[test]
+fn what_cannot_be_edited_does_not_open() {
+    let mut model = model_with(vec![saved_playlist("p", "Mix")]);
+    for id in ["system:all-subscriptions", "missing"] {
+        send(
+            &mut model,
+            Event::EditPlaylist {
+                playlist_id: id.into(),
+            },
+        );
+        assert!(model.playlist_editor.is_none(), "{id}");
+    }
+    // Before the playlists have loaded there is nothing to open.
+    let mut early = Model::default();
+    send(
+        &mut early,
+        Event::EditPlaylist {
+            playlist_id: "p".into(),
+        },
+    );
+    assert!(early.playlist_editor.is_none());
+}
+
+#[test]
+fn discarding_drops_the_draft_and_changes_nothing_saved() {
+    let mut model = model_with(vec![saved_playlist("p", "Mix")]);
+    send(
+        &mut model,
+        Event::EditPlaylist {
+            playlist_id: "p".into(),
+        },
+    );
+    send(&mut model, Event::RenamePlaylistDraft("Changed".into()));
+    send(&mut model, Event::DiscardPlaylistDraft);
+    assert!(model.playlist_editor.is_none());
+    assert_eq!(model.playlists[0].name, "Mix");
+}
+
+#[test]
+fn nothing_can_replace_or_discard_the_draft_while_it_is_being_saved() {
+    let mut model = model_with(vec![saved_playlist("p", "Mix")]);
+    send(&mut model, Event::NewPlaylist);
+    send(&mut model, Event::RenamePlaylistDraft("Morning".into()));
+    send(&mut model, Event::SavePlaylistDraft);
+    let id = editor(&model).playlist_id;
+
+    send(&mut model, Event::DiscardPlaylistDraft);
+    send(&mut model, Event::NewPlaylist);
+    send(
+        &mut model,
+        Event::EditPlaylist {
+            playlist_id: "p".into(),
+        },
+    );
+    assert_eq!(editor(&model).playlist_id, id);
+    assert!(editor(&model).saving);
+}
+
+#[test]
+fn an_answer_with_no_save_out_is_ignored() {
+    let mut model = model_with(vec![]);
+    saved_ok(&mut model);
+    assert!(model.playlists.is_empty());
+    send(&mut model, Event::NewPlaylist);
+    saved_ok(&mut model);
+    assert!(model.playlist_editor.is_some());
+}
+
+#[test]
+fn an_open_playlist_page_is_resolved_again_after_a_save() {
+    let mut model = model_with(vec![saved_playlist("p", "Mix")]);
+    send(
+        &mut model,
+        Event::OpenPlaylist {
+            playlist_id: "p".into(),
+        },
+    );
+    send(
+        &mut model,
+        Event::EditPlaylist {
+            playlist_id: "p".into(),
+        },
+    );
+    send(&mut model, Event::RenamePlaylistDraft("Mix 2".into()));
+    send(&mut model, Event::SavePlaylistDraft);
+    let effects = saved_ok(&mut model);
+    // One read for the page and one for the library's recount.
+    let reads = storage_ops(&effects)
+        .into_iter()
+        .filter(|op| matches!(op, StorageOperation::ListEpisodesForResolution { .. }))
+        .count();
+    assert_eq!(reads, 2);
+}

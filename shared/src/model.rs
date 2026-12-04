@@ -6,6 +6,7 @@ use crate::domain::{
 };
 use crate::library_stats::RowStats;
 use crate::playlist_advance::{Advance, AdvanceRetry};
+use crate::playlist_editor::PlaylistEditor;
 use crate::playlist_view::OpenPlaylist;
 use crate::playlists::{PendingPlaylistPlay, PlaylistNotice, UnreadablePlaylist};
 use crate::settings::{SettingChange, Settings, SettingsScope};
@@ -49,6 +50,8 @@ pub struct Model {
     pub playlist_view: Option<OpenPlaylist>,
     pub playlist_view_seq: u32,
     pub playlist_view_dirty: bool,
+    // The playlist being created or edited, if the editor is open (`playlist_editor.rs`).
+    pub playlist_editor: Option<PlaylistEditor>,
     // Moving on when a playlist episode ends (ADR-0049): `advance` is the resolution in flight,
     // and `advance_retry` is the wait after one that failed, where Play tries again. Neither is
     // saved. See `playlist_advance.rs`.

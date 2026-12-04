@@ -10,6 +10,8 @@ pub struct ViewModel {
     pub subscription_detail: SubscriptionDetailView,
     /// The open playlist's page, if one is open (see `PlaylistDetailView`).
     pub playlist_detail: PlaylistDetailView,
+    /// The playlist being created or edited, if the editor is open (see `PlaylistEditorView`).
+    pub playlist_editor: Option<PlaylistEditorView>,
     /// The active player, if any (see `PlayerView`).
     pub player: Option<PlayerView>,
     /// Active theme, resolved by the shell into platform colors. Present on every
@@ -100,6 +102,25 @@ pub struct LibraryView {
     pub error: Option<String>,
     /// Any feed is queued for or being refreshed (drives the "Refresh all" button).
     pub refreshing: bool,
+}
+
+/// The playlist editor as the screen shows it (`playlists-editor`). Present while a draft is
+/// open.
+#[derive(Facet, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct PlaylistEditorView {
+    pub playlist_id: String,
+    /// The playlist has never been saved.
+    pub is_new: bool,
+    /// The name as typed.
+    pub name: String,
+    /// There are changes to save, or leaving would lose a new playlist. The shell asks before
+    /// leaving when this is set.
+    pub dirty: bool,
+    /// Save is enabled: the playlist is named and changed, and no save is out.
+    pub can_save: bool,
+    pub saving: bool,
+    /// Why the last save did not work, in words ready to show.
+    pub error: Option<String>,
 }
 
 /// A playlist that could not be started, and why, in words ready to show.
