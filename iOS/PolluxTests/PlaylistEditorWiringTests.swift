@@ -1,0 +1,78 @@
+import App
+import Foundation
+@testable import Pollux
+import Testing
+
+// A real `Core` and the real Rust core behind it, against a temporary database: that the
+// editor's events reach storage and come back (the Rust tests cover what the core decides).
+
+@MainActor
+private func makeCore() throws -> (Core, DatabaseManager) {
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    let db = try DatabaseManager(path: root.appendingPathExtension("sqlite").path)
+    let downloads = try DownloadManager(storageRoot: root)
+    return (Core(db: db, downloads: downloads, scheduleBackgroundRefresh: {}), db)
+}
+
+private struct TimedOut: Error {}
+
+@MainActor
+private func waitFor(_ condition: () async throws -> Bool) async throws {
+    let deadline = ContinuousClock.now + .seconds(15)
+    while try await !condition() {
+        if ContinuousClock.now > deadline {
+            throw TimedOut()
+        }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+}
+
+private func stored(_ db: DatabaseManager) async throws -> [StoredPlaylist] {
+    guard case let .playlists(all) = try await db.execute(.loadAllPlaylists) else { return [] }
+    return all
+}
+
+struct PlaylistEditorWiringTests {
+    @Test @MainActor func `a new playlist is saved, renamed and deleted through the core`() async throws {
+        let (core, db) = try makeCore()
+        try await waitFor { !core.view.library.loading }
+
+        // Create: Save is off until it has a name.
+        core.update(.newPlaylist)
+        #expect(core.view.playlistEditor?.canSave == false)
+        core.update(.renamePlaylistDraft("Morning"))
+        #expect(core.view.playlistEditor?.canSave == true)
+        core.update(.savePlaylistDraft)
+        try await waitFor { core.view.playlistEditor == nil }
+        let created = try await stored(db)
+        #expect(created.map(\.name) == ["Morning"])
+        #expect(created.first?.rules == [#""Deduplicate""#])
+        let id = try #require(created.first?.id)
+        #expect(core.view.library.playlists.contains { $0.id == id && $0.name == "Morning" })
+
+        // Rename.
+        core.update(.editPlaylist(playlistId: id))
+        #expect(core.view.playlistEditor?.dirty == false)
+        core.update(.renamePlaylistDraft("Evening"))
+        core.update(.savePlaylistDraft)
+        try await waitFor { core.view.playlistEditor == nil }
+        #expect(try await stored(db).map(\.name) == ["Evening"])
+
+        // Delete.
+        core.update(.deletePlaylist(playlistId: id))
+        try await waitFor { !core.view.library.playlists.contains { $0.id == id } }
+        #expect(try await stored(db).isEmpty)
+    }
+
+    @Test @MainActor func `a discarded draft saves nothing`() async throws {
+        let (core, db) = try makeCore()
+        try await waitFor { !core.view.library.loading }
+        core.update(.newPlaylist)
+        core.update(.renamePlaylistDraft("Nope"))
+        core.update(.discardPlaylistDraft)
+        #expect(core.view.playlistEditor == nil)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(try await stored(db).isEmpty)
+    }
+}

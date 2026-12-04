@@ -32,7 +32,16 @@ struct ContentView: View {
                             .listRowBackground(themeColors.secondaryBackground)
                     }
                 } header: {
-                    sectionHeader("Playlists", id: Self.playlistsSectionId, proxy: proxy)
+                    HStack {
+                        sectionHeader("Playlists", id: Self.playlistsSectionId, proxy: proxy)
+                        Button {
+                            core.update(.newPlaylist)
+                        } label: {
+                            Image(systemName: "plus")
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("New playlist")
+                    }
                 }
                 Section {
                     if core.view.library.subscriptions.isEmpty {
@@ -141,6 +150,22 @@ struct ContentView: View {
             }
             .navigationDestination(for: PlaylistDestination.self) { destination in
                 PlaylistScreen(core: core, playlistId: destination.id)
+            }
+            // The playlist editor: open for as long as the core holds a draft. A swipe down
+            // that is allowed (no changes) discards it.
+            .sheet(isPresented: Binding(
+                get: { core.view.playlistEditor != nil },
+                set: { shown in
+                    if !shown {
+                        core.update(.discardPlaylistDraft)
+                    }
+                },
+            )) {
+                if let editor = core.view.playlistEditor {
+                    PlaylistEditorScreen(core: core, editor: editor)
+                        .environment(\.themeColors, themeColors)
+                        .tint(themeColors.accent)
+                }
             }
             // The library is on screen (and again when a screen pushed above it is popped): the
             // core counts the playlist rows. A refresh that finishes while it is shown can have
