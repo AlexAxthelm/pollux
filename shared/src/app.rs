@@ -731,6 +731,11 @@ impl App for Pollux {
             Event::DiscardPlaylistDraft => playlist_editor::discard(model),
             Event::SavePlaylistDraft => playlist_editor::save(model),
             Event::PlaylistSaved(result) => playlist_editor::on_saved(model, &result),
+            Event::DeletePlaylist { playlist_id } => playlist_editor::delete(model, playlist_id),
+            Event::PlaylistDeleted {
+                playlist_id,
+                result,
+            } => playlist_editor::on_deleted(model, &playlist_id, &result),
             Event::PlaylistRowsNeeded { from, to } => playlist_view::rows_needed(model, from, to),
             Event::PlaylistViewEpisodesRead { seq, result } => {
                 playlist_view::on_episodes_read(model, seq, *result)
@@ -1556,6 +1561,15 @@ pub enum Event {
     SavePlaylistDraft,
     /// Storage answered the save.
     PlaylistSaved(Box<StorageResult>),
+    /// The listener confirmed deleting a saved playlist. Ignored for one that is not the user's.
+    DeletePlaylist {
+        playlist_id: String,
+    },
+    /// Storage answered the delete of `playlist_id`.
+    PlaylistDeleted {
+        playlist_id: String,
+        result: Box<StorageResult>,
+    },
     /// The shell is scrolling towards rows `from..to` of the open playlist (indices into its
     /// list): read the batches that hold them ahead of the background ones.
     PlaylistRowsNeeded {

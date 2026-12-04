@@ -44,6 +44,8 @@ pub enum PlaylistNoticeKind {
     /// The episode that was pressed is no longer in the playlist (it changed since the view
     /// was drawn).
     EpisodeNotInPlaylist,
+    /// Storage could not delete it, so it is still there.
+    CouldNotDelete,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -162,6 +164,7 @@ pub(crate) fn notice_view(model: &Model) -> Option<PlaylistNoticeView> {
             PlaylistNoticeKind::EpisodeNotInPlaylist => {
                 "That episode is no longer in this playlist"
             }
+            PlaylistNoticeKind::CouldNotDelete => "This playlist could not be deleted",
         }
         .to_string(),
     })

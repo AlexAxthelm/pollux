@@ -297,3 +297,170 @@ fn an_open_playlist_page_is_resolved_again_after_a_save() {
         .count();
     assert_eq!(reads, 2);
 }
+
+// --- deleting ---
+
+fn deletes(effects: &[Effect]) -> Vec<String> {
+    storage_ops(effects)
+        .into_iter()
+        .filter_map(|op| match op {
+            StorageOperation::DeletePlaylist { id } => Some(id),
+            _ => None,
+        })
+        .collect()
+}
+
+fn deleted_ok(model: &mut Model, id: &str) -> Vec<Effect> {
+    send(
+        model,
+        Event::PlaylistDeleted {
+            playlist_id: id.into(),
+            result: Box::new(StorageResult::Success),
+        },
+    )
+}
+
+fn including(id: &str, name: &str, included: &str) -> Playlist {
+    Playlist {
+        id: id.to_string(),
+        name: name.to_string(),
+        sources: vec![
+            PlaylistSourceEntry::new(PlaylistSource::AllShows),
+            PlaylistSourceEntry::new(PlaylistSource::Playlist {
+                id: included.to_string(),
+            }),
+        ],
+        rules: vec![],
+    }
+}
+
+#[test]
+fn deleting_asks_storage_and_changes_nothing_until_it_answers() {
+    let mut model = model_with(vec![saved_playlist("p", "Mix")]);
+    let effects = send(
+        &mut model,
+        Event::DeletePlaylist {
+            playlist_id: "p".into(),
+        },
+    );
+    assert_eq!(deletes(&effects), ["p"]);
+    assert_eq!(model.playlists.len(), 1);
+}
+
+#[test]
+fn only_the_users_own_playlists_can_be_deleted() {
+    let mut model = model_with(vec![saved_playlist("p", "Mix")]);
+    for id in ["system:in-progress", "missing"] {
+        let effects = send(
+            &mut model,
+            Event::DeletePlaylist {
+                playlist_id: id.into(),
+            },
+        );
+        assert!(deletes(&effects).is_empty(), "{id}");
+    }
+}
+
+#[test]
+fn a_confirmed_delete_removes_it_and_drops_it_as_a_source_of_the_others() {
+    let mut model = model_with(vec![
+        saved_playlist("p", "Mix"),
+        including("q", "Q", "p"),
+        including("r", "R", "q"),
+    ]);
+    let effects = deleted_ok(&mut model, "p");
+    assert_eq!(model.playlists.len(), 2);
+    let q = model.playlists.iter().find(|p| p.id == "q").expect("q");
+    assert_eq!(q.sources.len(), 1);
+    assert!(matches!(q.sources[0].source, PlaylistSource::AllShows));
+    // A source of something else is left alone.
+    let r = model.playlists.iter().find(|p| p.id == "r").expect("r");
+    assert_eq!(r.sources.len(), 2);
+    // The library's numbers are counted again.
+    assert!(storage_ops(&effects)
+        .iter()
+        .any(|op| matches!(op, StorageOperation::ListEpisodesForResolution { .. })));
+    assert!(!Pollux
+        .view(&model)
+        .library
+        .playlists
+        .iter()
+        .any(|p| p.id == "p"));
+}
+
+#[test]
+fn a_failed_delete_leaves_everything_and_says_so_on_the_playlist() {
+    let mut model = model_with(vec![saved_playlist("p", "Mix")]);
+    send(
+        &mut model,
+        Event::PlaylistDeleted {
+            playlist_id: "p".into(),
+            result: Box::new(StorageResult::Error("locked".into())),
+        },
+    );
+    assert_eq!(model.playlists.len(), 1);
+    let notice = Pollux
+        .view(&model)
+        .library
+        .playlist_notice
+        .expect("a notice");
+    assert_eq!(notice.playlist_id, "p");
+    assert_eq!(notice.message, "This playlist could not be deleted");
+}
+
+#[test]
+fn deleting_the_open_page_closes_it_and_deleting_one_it_included_resolves_it_again() {
+    let mut model = model_with(vec![saved_playlist("p", "Mix"), including("q", "Q", "p")]);
+    send(
+        &mut model,
+        Event::OpenPlaylist {
+            playlist_id: "p".into(),
+        },
+    );
+    deleted_ok(&mut model, "p");
+    assert!(model.playlist_view.is_none());
+
+    let mut model = model_with(vec![saved_playlist("p", "Mix"), including("q", "Q", "p")]);
+    send(
+        &mut model,
+        Event::OpenPlaylist {
+            playlist_id: "q".into(),
+        },
+    );
+    let effects = deleted_ok(&mut model, "p");
+    // The page's read, and the library's recount.
+    let reads = storage_ops(&effects)
+        .into_iter()
+        .filter(|op| matches!(op, StorageOperation::ListEpisodesForResolution { .. }))
+        .count();
+    assert_eq!(reads, 2);
+}
+
+#[test]
+fn a_draft_of_the_deleted_playlist_goes_and_other_drafts_lose_it_as_a_source() {
+    let mut model = model_with(vec![saved_playlist("p", "Mix"), including("q", "Q", "p")]);
+    send(
+        &mut model,
+        Event::EditPlaylist {
+            playlist_id: "p".into(),
+        },
+    );
+    deleted_ok(&mut model, "p");
+    assert!(model.playlist_editor.is_none());
+
+    let mut model = model_with(vec![saved_playlist("p", "Mix"), including("q", "Q", "p")]);
+    send(
+        &mut model,
+        Event::EditPlaylist {
+            playlist_id: "q".into(),
+        },
+    );
+    deleted_ok(&mut model, "p");
+    let view = editor(&model);
+    assert!(
+        !view.dirty,
+        "the saved copy lost it too, so nothing is unsaved"
+    );
+    let draft = &model.playlist_editor.as_ref().expect("open").draft;
+    assert_eq!(draft.sources.len(), 1);
+}

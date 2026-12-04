@@ -8,8 +8,8 @@
 //! draft.
 //!
 //! **Built so far:** a blank playlist (named, with Deduplicate on at the top), opening a saved
-//! one, renaming, discarding, and saving. Not built: editing sources and rules, undo and redo,
-//! the preview, the settings, deleting.
+//! one, renaming, discarding, saving, and deleting a saved playlist. Not built: editing sources and
+//! rules, undo and redo, the preview, the settings.
 //!
 //! **Save** stores the playlist whole, and only when it has a name. When storage confirms, the
 //! saved list is updated, the editor closes, and what depends on playlists is counted again (the
@@ -20,9 +20,10 @@
 use crux_core::{render::render, Command};
 
 use crate::capabilities::storage::{StorageOperation, StorageResult};
-use crate::domain::{Playlist, PlaylistRule};
+use crate::domain::{Playlist, PlaylistRule, PlaylistSource, PlaylistSourceEntry};
 use crate::effect::Effect;
 use crate::model::Model;
+use crate::playlists::{PlaylistNotice, PlaylistNoticeKind};
 use crate::view_model::PlaylistEditorView;
 use crate::Event;
 
@@ -171,6 +172,66 @@ pub(crate) fn on_saved(model: &mut Model, result: &StorageResult) -> Cmd {
     // What the playlists hold has changed: the library's numbers, and the page if one is open.
     crate::library_stats::on_shown(model)
         .and(crate::playlist_view::refresh_if_open(model))
+        .and(render())
+}
+
+/// Deletes a saved playlist. Nothing happens for one that is not among the user's readable
+/// playlists (a convenience playlist cannot be deleted). The model changes when storage
+/// confirms, not before, so a failure leaves everything as it was.
+pub(crate) fn delete(model: &mut Model, playlist_id: String) -> Cmd {
+    if !model.playlists.iter().any(|p| p.id == playlist_id) {
+        return Command::done();
+    }
+    let id = playlist_id.clone();
+    Command::request_from_shell(StorageOperation::DeletePlaylist { id: playlist_id }).then_send(
+        move |result| Event::PlaylistDeleted {
+            playlist_id: id.clone(),
+            result: Box::new(result),
+        },
+    )
+}
+
+/// Storage answered the delete. It has removed the playlist and every place another playlist
+/// used it as a source, and the core's copies follow: the saved list, an open draft's sources,
+/// the open page (closed if it is this playlist, resolved again if it may have included it),
+/// and the library's numbers. A playlist being played from stays the active one until its
+/// episode ends, and then playback ends ("A deleted playlist", `playlist_advance`).
+pub(crate) fn on_deleted(model: &mut Model, playlist_id: &str, result: &StorageResult) -> Cmd {
+    if matches!(result, StorageResult::Error(_)) {
+        model.playlist_notice = Some(PlaylistNotice {
+            playlist_id: playlist_id.to_string(),
+            kind: PlaylistNoticeKind::CouldNotDelete,
+        });
+        return render();
+    }
+    let used = |entry: &PlaylistSourceEntry| matches!(&entry.source, PlaylistSource::Playlist { id } if id == playlist_id);
+    model.playlists.retain(|p| p.id != playlist_id);
+    for playlist in &mut model.playlists {
+        playlist.sources.retain(|e| !used(e));
+    }
+    if let Some(editor) = model.playlist_editor.as_mut() {
+        // A draft of the deleted playlist goes with it, unless it is being saved: that write
+        // was asked for after the delete, so storage has it again.
+        if editor.draft.id == playlist_id && editor.status != EditorStatus::Saving {
+            model.playlist_editor = None;
+        } else {
+            editor.draft.sources.retain(|e| !used(e));
+            if let Some(saved) = editor.saved.as_mut() {
+                saved.sources.retain(|e| !used(e));
+            }
+        }
+    }
+    let page_is_it = model
+        .playlist_view
+        .as_ref()
+        .is_some_and(|o| o.playlist_id == playlist_id);
+    let page = if page_is_it {
+        crate::playlist_view::close(model)
+    } else {
+        crate::playlist_view::refresh_if_open(model)
+    };
+    crate::library_stats::on_shown(model)
+        .and(page)
         .and(render())
 }
 
