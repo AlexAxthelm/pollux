@@ -8,6 +8,8 @@ use crate::theme::ThemeView;
 pub struct ViewModel {
     pub library: LibraryView,
     pub subscription_detail: SubscriptionDetailView,
+    /// The open playlist's page, if one is open (see `PlaylistDetailView`).
+    pub playlist_detail: PlaylistDetailView,
     /// The active player, if any (see `PlayerView`).
     pub player: Option<PlayerView>,
     /// Active theme, resolved by the shell into platform colors. Present on every
@@ -117,6 +119,75 @@ pub struct PlaylistStats {
     pub total_secs: u64,
     pub ready_count: u32,
     pub ready_secs: u64,
+}
+
+/// Where an open playlist's page has got to.
+#[derive(Facet, Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(C)]
+pub enum PlaylistViewStatus {
+    /// No playlist is open.
+    #[default]
+    Closed,
+    /// Opened, and being resolved. Nothing is known yet.
+    Loading,
+    /// Resolved. `total` is known (and may be zero: an empty playlist is valid), and `rows`
+    /// holds what has been loaded so far.
+    Ready,
+    /// It could not be resolved or read, or it is not a playlist this build can read.
+    Failed,
+}
+
+/// An open playlist's page (ADR-0058): the whole list is resolved at once, so the total is known
+/// from the start, and the rows arrive in batches, the first quickly and the rest in the
+/// background and as the shell scrolls towards them. The shell draws `total` rows, with a
+/// placeholder of the same height for any index not in `rows`, so nothing shifts as they fill in
+/// (US-0241).
+#[derive(Facet, Serialize, Deserialize, Clone, Default)]
+pub struct PlaylistDetailView {
+    pub playlist_id: Option<String>,
+    pub title: String,
+    /// A convenience playlist: no config menu, never edited or deleted.
+    pub system: bool,
+    pub status: PlaylistViewStatus,
+    /// Why it could not be shown, in words ready to show, when `status` is `Failed`.
+    pub message: Option<String>,
+    /// How many episodes the list has, whether or not their rows are loaded.
+    pub total: u32,
+    /// The summary numbers (episodes, playtime, and what is ready to play).
+    pub stats: Option<PlaylistStats>,
+    /// The rows loaded so far, in order of `index`, which need not be contiguous.
+    pub rows: Vec<PlaylistRowView>,
+    /// This playlist is the one playing from (so its play control resumes and pauses).
+    pub is_active: bool,
+    pub is_playing: bool,
+    /// The episode playing from this playlist, to mark its row.
+    pub playing_episode_id: Option<String>,
+}
+
+/// One episode row of an open playlist. Slim on purpose: the view is sent to the shell whole on
+/// every render, position ticks included, so a row carries what the row shows and not the show
+/// notes.
+#[derive(Facet, Serialize, Deserialize, Clone)]
+pub struct PlaylistRowView {
+    /// Its place in the list.
+    pub index: u32,
+    pub episode_id: String,
+    pub title: String,
+    pub show_title: String,
+    /// The episode's own art, else its show's; the shell supplies the placeholder.
+    pub artwork_url: Option<String>,
+    pub pub_date: Option<i64>,
+    pub duration_secs: Option<u32>,
+    pub playback_status: PlaybackStatus,
+    pub playback_position_secs: Option<u32>,
+    pub download_status: DownloadStatus,
+    /// Live progress of the download in flight, present only for that episode.
+    pub download_received_bytes: Option<u64>,
+    pub download_total_bytes: Option<u64>,
+    pub download_error: Option<String>,
+    /// The route this row was reached by, as an opaque value to send back with a play request,
+    /// so that with Deduplicate off the right copy starts (ADR-0056).
+    pub route_json: String,
 }
 
 /// One playlist as the library lists it.

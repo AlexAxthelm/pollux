@@ -19,6 +19,7 @@ use crate::library_stats;
 use crate::model::{DownloadProgress, Model, QueuedDownload};
 use crate::player;
 use crate::playlist_advance;
+use crate::playlist_view;
 use crate::playlists;
 use crate::settings::{self, SettingChange, SettingsScope};
 use crate::theme::{theme_view, ThemeId, ThemeMode};
@@ -214,7 +215,7 @@ impl App for Pollux {
                         model.error = Some(format!("unexpected storage result: {unexpected:?}"))
                     }
                 }
-                render()
+                playlist_view::refresh_if_open(model).and(render())
             }
             Event::RefreshSubscription(id) => {
                 enqueue_refresh(model, &id);
@@ -380,7 +381,9 @@ impl App for Pollux {
                         model.selected_subscription = Some(saved);
                         cmd = load_episodes(&subscription_id);
                     }
-                    cmd.and(maybe_start_next_refresh(model)).and(render())
+                    cmd.and(maybe_start_next_refresh(model))
+                        .and(playlist_view::refresh_if_open(model))
+                        .and(render())
                 }
                 StorageResult::Error(e) => record_refresh_outcome(
                     model,
@@ -667,7 +670,7 @@ impl App for Pollux {
                         message: format!("Couldn't save the download's state: {e}"),
                     });
                 }
-                render()
+                playlist_view::refresh_if_open(model).and(render())
             }
             Event::SetTheme { id, mode } => {
                 // Records the theme choice and re-renders; resolution to platform
@@ -713,6 +716,15 @@ impl App for Pollux {
                 let loaded = playlists::on_loaded(model, *result);
                 loaded.and(library_stats::maybe_request(model))
             }
+            Event::OpenPlaylist { playlist_id } => playlist_view::open(model, playlist_id),
+            Event::ClosePlaylist => playlist_view::close(model),
+            Event::PlaylistRowsNeeded { from, to } => playlist_view::rows_needed(model, from, to),
+            Event::PlaylistViewEpisodesRead { seq, result } => {
+                playlist_view::on_episodes_read(model, seq, *result)
+            }
+            Event::PlaylistViewRowsFetched { seq, batch, result } => {
+                playlist_view::on_rows_fetched(model, seq, batch, *result)
+            }
             Event::LibraryShown => library_stats::on_shown(model),
             Event::LibraryEpisodesRead { seq, result } => {
                 library_stats::on_read(model, seq, *result)
@@ -755,7 +767,7 @@ impl App for Pollux {
             Event::SettingsSaved(result) => settings::on_saved(*result),
             // Required resolution sink for playback persistence writes. These are
             // best-effort (the next checkpoint retries), so there is nothing to do.
-            Event::PlaybackPersisted(_) => Command::done(),
+            Event::PlaybackPersisted(_) => playlist_view::on_write_confirmed(model),
             Event::PlayContextSaved { episode_id, result } => {
                 player::on_context_saved(model, &episode_id, &result)
             }
@@ -795,6 +807,7 @@ impl App for Pollux {
                 playlist_notice: playlists::notice_view(model),
             },
             subscription_detail: build_subscription_detail(model),
+            playlist_detail: playlist_view::view(model),
             player: player::player_view(model),
             theme: theme_view(model.theme_id, model.theme_mode),
             settings: settings::global_view(model),
@@ -1508,6 +1521,30 @@ pub enum Event {
     /// The library is on screen, or a refresh finished while it was: work out the numbers on
     /// its playlist rows again (ADR-0058). More triggers can send this later.
     LibraryShown,
+    /// A playlist's page was opened (the shell sends this when it appears): resolve the playlist
+    /// and start loading its rows (ADR-0058).
+    OpenPlaylist {
+        playlist_id: String,
+    },
+    /// The playlist's page was closed. Nothing more is read for it.
+    ClosePlaylist,
+    /// The shell is scrolling towards rows `from..to` of the open playlist (indices into its
+    /// list): read the batches that hold them ahead of the background ones.
+    PlaylistRowsNeeded {
+        from: u32,
+        to: u32,
+    },
+    /// The episodes the open playlist needs to be resolved, for the resolution numbered `seq`.
+    PlaylistViewEpisodesRead {
+        seq: u32,
+        result: Box<StorageResult>,
+    },
+    /// A batch of the open playlist's rows, read whole, for the resolution numbered `seq`.
+    PlaylistViewRowsFetched {
+        seq: u32,
+        batch: u32,
+        result: Box<StorageResult>,
+    },
     /// The episodes the library's playlists need to be counted, for the read numbered `seq`.
     LibraryEpisodesRead {
         seq: u32,

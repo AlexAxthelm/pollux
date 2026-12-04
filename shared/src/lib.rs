@@ -11,6 +11,7 @@ pub mod model;
 mod player;
 mod playlist_advance;
 pub mod playlist_resolver;
+mod playlist_view;
 mod playlists;
 pub mod settings;
 pub mod theme;
@@ -24,8 +25,9 @@ pub use domain::*;
 pub use settings::{SavedSettings, SettingChange, SettingsScope};
 pub use theme::{Base16Palette, ThemeId, ThemeMode, ThemeView};
 pub use view_model::{
-    LibraryView, PlaylistNoticeView, PlaylistStats, PlaylistSummary, SettingValue, SettingsView,
-    SubscriptionSummary, ViewModel,
+    LibraryView, PlaylistDetailView, PlaylistNoticeView, PlaylistRowView, PlaylistStats,
+    PlaylistSummary, PlaylistViewStatus, SettingValue, SettingsView, SubscriptionSummary,
+    ViewModel,
 };
 
 #[cfg(feature = "uniffi")]

@@ -166,6 +166,8 @@ fn sync_episode_row(
         row.playback_status = status.clone();
         row.playback_position_secs = position_secs;
     }
+    // The same for the open playlist's row, if it is shown there.
+    crate::playlist_view::sync_row(model, episode_id, status, position_secs);
 }
 
 /// The duration to judge the end by: the engine's once known, else the feed's.
@@ -220,6 +222,7 @@ fn checkpoint(model: &mut Model) -> Cmd {
 /// playlist moves on first (`playlist_advance`); one played from a show does not advance yet
 /// (ADR-0006 stands for shows), and this is where it ends.
 pub(crate) fn complete(model: &mut Model) -> Cmd {
+    crate::playlist_view::mark_dirty(model);
     model.advance = None;
     model.advance_retry = None;
     let Some(active) = model.active_playback.take() else {
@@ -245,6 +248,7 @@ fn finish(model: &mut Model) -> Cmd {
 /// Marks the active episode played and lets it go, without stopping the engine or clearing the
 /// saved context: the next episode is about to replace both.
 pub(crate) fn settle_finished(model: &mut Model) -> Cmd {
+    crate::playlist_view::mark_dirty(model);
     let Some(active) = model.active_playback.take() else {
         return Command::done();
     };
@@ -259,6 +263,7 @@ pub(crate) fn settle_finished(model: &mut Model) -> Cmd {
 /// and showing `message`, so that Play can try the resolution again. This waiting state is
 /// held in memory only: after a restart nothing is restored.
 pub(crate) fn wait_after_failed_advance(model: &mut Model, message: &str) -> Cmd {
+    crate::playlist_view::mark_dirty(model);
     let Some(active) = model.active_playback.as_mut() else {
         return Command::done();
     };
@@ -383,7 +388,9 @@ pub(crate) fn start_episode(
 ) -> Cmd {
     let episode_id = episode.id.clone();
     let episode_id = episode_id.as_str();
-    // Starting something ends any move-on in flight and any wait after a failed one.
+    // Starting something changes what is in progress, and ends any move-on in flight and any
+    // wait after a failed one.
+    crate::playlist_view::mark_dirty(model);
     model.advance = None;
     model.advance_retry = None;
 

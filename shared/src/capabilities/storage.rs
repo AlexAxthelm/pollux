@@ -98,6 +98,11 @@ pub enum StorageOperation {
     ListEpisodesForResolution {
         subscription_ids: Option<Vec<String>>,
     },
+    /// The whole episodes with these ids, as `StorageResult::Episodes`, in the order asked, those
+    /// that still exist. What a window of a playlist's rows is built from (ADR-0058).
+    GetEpisodes {
+        ids: Vec<String>,
+    },
     /// Removes the playlist, its sources and rules, and it as a source of any other
     /// playlist. Deleting a subscription likewise removes it as a source.
     DeletePlaylist {

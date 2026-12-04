@@ -17,6 +17,8 @@ described in [[episode-ui]].
 
 ### Full View
 
+*As built (the core side):* the open playlist's page comes from the core as `PlaylistDetailView`: the title, whether it is a convenience playlist (no config menu), the summary numbers, the total, and the rows loaded so far in batches, with a status for loading, ready, empty and failed. See [[playlists]], "As built". The screen that draws it is not built yet.
+
 ```
 [ Icon / Title ]   [ Summary stats ]   [ ⋮ config ]   (config menu: Edit, Duplicate, Delete; Duplicate is later. A system playlist cannot be edited or deleted, so in the first version it has no config menu)
 ────────────────────────────────────────────────────

@@ -67,8 +67,8 @@ actor DatabaseManager {
         }
     }
 
-    /// App-wide state: the saved play context, the user's settings and playlists. `execute` routes
-    /// everything it does not handle here, and this routes on to `executeEpisode`.
+    /// App-wide state: the saved play context and the user's settings. `execute` routes
+    /// everything it does not handle here, and this routes on to `executePlaylists`.
     private func executeAppState(_ operation: StorageOperation) async throws -> StorageResult {
         switch operation {
         case let .savePlayContext(episodeId, source, routeJson):
@@ -81,20 +81,31 @@ actor DatabaseManager {
             try await saveSettings(scope: scope, json: json)
         case .loadAllSettings:
             try loadAllSettings()
+        default:
+            try await executePlaylists(operation)
+        }
+    }
+
+    /// Playlists, and the reads that resolve them and fill their rows. `executeAppState` routes
+    /// everything it does not handle here, and this routes on to `executeEpisode`.
+    private func executePlaylists(_ operation: StorageOperation) async throws -> StorageResult {
+        switch operation {
         case let .savePlaylist(playlist):
             try await savePlaylist(playlist)
         case .loadAllPlaylists:
             try loadAllPlaylists()
-        case let .listEpisodesForResolution(subscriptionIds):
-            try listEpisodesForResolution(subscriptionIds: subscriptionIds)
         case let .deletePlaylist(id):
             try await deletePlaylist(id: id)
+        case let .listEpisodesForResolution(subscriptionIds):
+            try listEpisodesForResolution(subscriptionIds: subscriptionIds)
+        case let .getEpisodes(ids):
+            try getEpisodes(ids: ids)
         default:
             try await executeEpisode(operation)
         }
     }
 
-    /// Episode-scoped storage operations. `executeAppState` routes everything it does not
+    /// Episode-scoped storage operations. `executePlaylists` routes everything it does not
     /// handle here; the `default` is unreachable (every remaining case is covered).
     private func executeEpisode(_ operation: StorageOperation) async throws -> StorageResult {
         switch operation {

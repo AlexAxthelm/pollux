@@ -230,4 +230,27 @@ struct PlaylistStorageTests {
         #expect(try await resolverRows(db, []).isEmpty)
         #expect(try await resolverRows(db, ["gone"]).isEmpty)
     }
+
+    @Test func `episodes are read whole, in the order asked, leaving out missing ones`() async throws {
+        let db = try makeManager()
+        try await seedShows(db)
+        guard case let .episodes(found) = try await db.execute(
+            .getEpisodes(ids: ["c1", "gone", "a2", "a1"]))
+        else {
+            Issue.record("Expected .episodes")
+            return
+        }
+        #expect(found.map(\.id) == ["c1", "a2", "a1"])
+        // Whole episodes, not slim rows: the description is there.
+        #expect(found.first?.description == "long show notes")
+    }
+
+    @Test func `reading no episodes reads nothing`() async throws {
+        let db = try makeManager()
+        guard case let .episodes(found) = try await db.execute(.getEpisodes(ids: [])) else {
+            Issue.record("Expected .episodes")
+            return
+        }
+        #expect(found.isEmpty)
+    }
 }

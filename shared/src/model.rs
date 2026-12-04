@@ -6,6 +6,7 @@ use crate::domain::{
 };
 use crate::library_stats::RowStats;
 use crate::playlist_advance::{Advance, AdvanceRetry};
+use crate::playlist_view::OpenPlaylist;
 use crate::playlists::{PendingPlaylistPlay, PlaylistNotice, UnreadablePlaylist};
 use crate::settings::{SettingChange, Settings, SettingsScope};
 use crate::theme::{ThemeId, ThemeMode};
@@ -39,6 +40,15 @@ pub struct Model {
     pub library_stats_wanted: bool,
     pub library_stats_seq: u32,
     pub playlists_loading: bool,
+    // The playlist page that is open, if any (ADR-0058): its resolved list, the rows loaded so far,
+    // and the batches still to load. `playlist_view_seq` numbers the resolutions of it, so an
+    // answer to an earlier one is dropped. `playlist_view_dirty` is set when something that can
+    // change what a playlist lists was written (an episode started, finished or was left), and
+    // the next confirmation from storage re-resolves the open playlist, so it is not read
+    // before the write has landed.
+    pub playlist_view: Option<OpenPlaylist>,
+    pub playlist_view_seq: u32,
+    pub playlist_view_dirty: bool,
     // Moving on when a playlist episode ends (ADR-0049): `advance` is the resolution in flight,
     // and `advance_retry` is the wait after one that failed, where Play tries again. Neither is
     // saved. See `playlist_advance.rs`.

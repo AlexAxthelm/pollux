@@ -71,6 +71,21 @@ extension DatabaseManager {
         return .playlists(playlists)
     }
 
+    /// The whole episodes with these ids, in the order asked, leaving out any that no longer
+    /// exist. A window of a playlist's rows is built from this (ADR-0058).
+    func getEpisodes(ids: [String]) throws -> StorageResult {
+        guard !ids.isEmpty else { return .episodes([]) }
+        let rows = try db.read { db -> [Row] in
+            try Row.fetchAll(
+                db,
+                sql: "SELECT * FROM episodes WHERE id IN (\(databaseQuestionMarks(count: ids.count)))",
+                arguments: StatementArguments(ids),
+            )
+        }
+        let byId = Dictionary(uniqueKeysWithValues: rows.map { ($0["id"] as String, Self.episode(from: $0)) })
+        return .episodes(ids.compactMap { byId[$0] })
+    }
+
     /// The slim rows a playlist is resolved from (ADR-0056): the episodes of these shows, or of
     /// every show for `nil`. Episodes removed from their feed are included. Unordered; the core
     /// orders them. A show with no episodes, or an unknown id, adds nothing.

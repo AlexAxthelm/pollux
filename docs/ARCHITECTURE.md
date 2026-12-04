@@ -52,6 +52,7 @@ pollux/
 │   │   ├── playlist_resolver.rs  # Pure: a playlist's sources and rules → an ordered episode list
 │   │   ├── playlist_advance.rs   # Moving on when a playlist episode ends: read, resolve, pick, start
 │   │   ├── library_stats.rs      # The numbers on the library's playlist rows, from one batched read
+│   │   ├── playlist_view.rs      # An open playlist's page: the resolved list, rows in batches, kept true
 │   │   ├── player/         # Player tests, split by concern
 │   │   ├── feed_parser.rs  # RSS → Subscription + Episodes
 │   │   ├── html.rs         # Show-notes and description text helpers
