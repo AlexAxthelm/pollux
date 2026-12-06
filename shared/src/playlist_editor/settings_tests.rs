@@ -6,7 +6,7 @@ use crate::capabilities::storage::{StorageOperation, StorageResult};
 use crate::domain::{Playlist, PlaylistRule};
 use crate::effect::Effect;
 use crate::model::Model;
-use crate::settings::{NextEpisode, Settings, SettingsScope};
+use crate::settings::{NextEpisode, SettingChange, Settings, SettingsScope};
 use crate::view_model::PlaylistEditorView;
 use crate::{Event, Pollux};
 
@@ -87,7 +87,7 @@ fn a_playlist_follows_the_global_value_until_one_is_set() {
 
     send(
         &mut model,
-        Event::SetPlaylistDraftNextEpisode(Some(NextEpisode::PlayNext)),
+        Event::SetPlaylistDraftSetting(SettingChange::NextEpisode(Some(NextEpisode::PlayNext))),
     );
     let setting = view(&model).next_episode;
     assert_eq!(setting.value, NextEpisode::PlayNext);
@@ -126,11 +126,14 @@ fn changing_the_setting_is_a_change_and_putting_it_back_is_not() {
     assert!(!view(&model).dirty);
     send(
         &mut model,
-        Event::SetPlaylistDraftNextEpisode(Some(NextEpisode::FromTheTop)),
+        Event::SetPlaylistDraftSetting(SettingChange::NextEpisode(Some(NextEpisode::FromTheTop))),
     );
     let editor = view(&model);
     assert!(editor.dirty && editor.can_save);
-    send(&mut model, Event::SetPlaylistDraftNextEpisode(None));
+    send(
+        &mut model,
+        Event::SetPlaylistDraftSetting(SettingChange::NextEpisode(None)),
+    );
     assert!(!view(&model).dirty);
 }
 
@@ -139,7 +142,7 @@ fn the_setting_is_written_after_the_playlist_is_saved_and_not_with_it() {
     let mut model = with_saved_playlist();
     send(
         &mut model,
-        Event::SetPlaylistDraftNextEpisode(Some(NextEpisode::FromTheTop)),
+        Event::SetPlaylistDraftSetting(SettingChange::NextEpisode(Some(NextEpisode::FromTheTop))),
     );
     let ops = send(&mut model, Event::SavePlaylistDraft);
     assert!(ops
@@ -170,7 +173,7 @@ fn a_playlist_that_did_not_save_leaves_no_settings_behind() {
     let mut model = with_saved_playlist();
     send(
         &mut model,
-        Event::SetPlaylistDraftNextEpisode(Some(NextEpisode::FromTheTop)),
+        Event::SetPlaylistDraftSetting(SettingChange::NextEpisode(Some(NextEpisode::FromTheTop))),
     );
     send(&mut model, Event::SavePlaylistDraft);
     let ops = send(
@@ -203,7 +206,10 @@ fn resetting_a_saved_setting_saves_a_document_without_it() {
             playlist_id: "p".into(),
         },
     );
-    send(&mut model, Event::SetPlaylistDraftNextEpisode(None));
+    send(
+        &mut model,
+        Event::SetPlaylistDraftSetting(SettingChange::NextEpisode(None)),
+    );
     send(&mut model, Event::SavePlaylistDraft);
     let ops = saved_ok(&mut model);
     assert_eq!(
@@ -220,7 +226,7 @@ fn the_setting_cannot_change_while_a_save_is_out() {
     send(&mut model, Event::SavePlaylistDraft);
     send(
         &mut model,
-        Event::SetPlaylistDraftNextEpisode(Some(NextEpisode::FromTheTop)),
+        Event::SetPlaylistDraftSetting(SettingChange::NextEpisode(Some(NextEpisode::FromTheTop))),
     );
     assert!(!view(&model).next_episode.is_set);
 }
@@ -238,4 +244,113 @@ fn deleting_a_playlist_drops_its_settings() {
         },
     );
     assert!(!model.playlist_settings.contains_key("p"));
+}
+
+// --- The playback settings (skip and rewind) ---
+
+#[test]
+fn skip_and_rewind_are_set_in_the_draft_and_follow_each_source_until_then() {
+    let mut model = with_saved_playlist();
+    model.global_settings = Settings {
+        skip_forward_secs: Some(45),
+        ..Settings::default()
+    };
+    let settings = view(&model).settings;
+    // Unset: what is shown is what the sources without their own would get, the global value.
+    assert_eq!(settings.skip_forward_secs.value, 45);
+    assert!(!settings.skip_forward_secs.is_set);
+    assert_eq!(settings.skip_forward_secs.reset_value, 45);
+
+    send(
+        &mut model,
+        Event::SetPlaylistDraftSetting(SettingChange::SkipForwardSecs(Some(60))),
+    );
+    let settings = view(&model).settings;
+    assert_eq!(settings.skip_forward_secs.value, 60);
+    assert!(settings.skip_forward_secs.is_set);
+    assert_eq!(settings.skip_forward_secs.reset_value, 45);
+    assert!(view(&model).dirty);
+
+    send(
+        &mut model,
+        Event::SetPlaylistDraftSetting(SettingChange::SkipForwardSecs(None)),
+    );
+    assert!(!view(&model).settings.skip_forward_secs.is_set);
+    assert!(!view(&model).dirty);
+}
+
+#[test]
+fn a_value_the_setting_does_not_accept_is_ignored() {
+    let mut model = with_saved_playlist();
+    send(
+        &mut model,
+        Event::SetPlaylistDraftSetting(SettingChange::SkipBackSecs(Some(0))),
+    );
+    send(
+        &mut model,
+        Event::SetPlaylistDraftSetting(SettingChange::ResumeRewindSecs(Some(9999))),
+    );
+    let settings = view(&model).settings;
+    assert!(!settings.skip_back_secs.is_set && !settings.resume_rewind_secs.is_set);
+    assert!(!view(&model).dirty);
+}
+
+#[test]
+fn every_changed_setting_is_saved_together_in_one_write() {
+    let mut model = with_saved_playlist();
+    for change in [
+        SettingChange::SkipForwardSecs(Some(60)),
+        SettingChange::SkipBackSecs(Some(10)),
+        SettingChange::ResumeRewindSecs(Some(0)),
+        SettingChange::NextEpisode(Some(NextEpisode::FromTheTop)),
+    ] {
+        send(&mut model, Event::SetPlaylistDraftSetting(change));
+    }
+    send(&mut model, Event::SavePlaylistDraft);
+    let writes = setting_writes(&saved_ok(&mut model));
+    assert_eq!(writes.len(), 1, "one document, one write");
+    let (scope, json) = &writes[0];
+    assert_eq!(*scope, SettingsScope::Playlist("p".into()));
+    let saved: serde_json::Value = serde_json::from_str(json).expect("valid JSON");
+    assert_eq!(
+        saved,
+        serde_json::json!({
+            "skip_forward_secs": 60,
+            "skip_back_secs": 10,
+            "resume_rewind_secs": 0,
+            "next_episode": "from_the_top"
+        })
+    );
+    let level = &model.playlist_settings["p"];
+    assert_eq!(level.skip_forward_secs, Some(60));
+    assert_eq!(level.resume_rewind_secs, Some(0));
+}
+
+#[test]
+fn only_the_settings_that_changed_are_sent_and_the_rest_are_kept() {
+    let mut model = with_saved_playlist();
+    model.playlist_settings.insert(
+        "p".into(),
+        Settings {
+            skip_forward_secs: Some(60),
+            skip_back_secs: Some(10),
+            ..Settings::default()
+        },
+    );
+    send(
+        &mut model,
+        Event::EditPlaylist {
+            playlist_id: "p".into(),
+        },
+    );
+    assert!(view(&model).settings.skip_forward_secs.is_set);
+    send(
+        &mut model,
+        Event::SetPlaylistDraftSetting(SettingChange::SkipBackSecs(None)),
+    );
+    send(&mut model, Event::SavePlaylistDraft);
+    let writes = setting_writes(&saved_ok(&mut model));
+    assert_eq!(writes.len(), 1);
+    let saved: serde_json::Value = serde_json::from_str(&writes[0].1).expect("valid JSON");
+    assert_eq!(saved, serde_json::json!({ "skip_forward_secs": 60 }));
 }

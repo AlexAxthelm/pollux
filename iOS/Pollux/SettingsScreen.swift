@@ -38,15 +38,11 @@ struct PlaybackSettingsSection: View {
 
     var body: some View {
         Section {
-            skipRow("Skip forward", settings.skipForwardSecs, SettingChange.skipForwardSecs)
-            skipRow("Skip back", settings.skipBackSecs, SettingChange.skipBackSecs)
-            SettingRow(
-                title: "Rewind on resume",
-                setting: settings.resumeRewindSecs,
-                presets: SettingsPresets.rewind,
-                zeroLabel: "Off",
+            PlaybackSettingsRows(
+                settings: settings,
                 unsetLabel: unsetLabel,
-                onChange: { onChange(.resumeRewindSecs($0)) },
+                resetTitle: nil,
+                onChange: onChange,
             )
         } header: {
             Text("Playback")
@@ -54,6 +50,32 @@ struct PlaybackSettingsSection: View {
             Text(footer)
         }
         .listRowBackground(themeColors.secondaryBackground)
+    }
+}
+
+/// The three playback rows (skip forward, skip back, rewind on resume), without a section around
+/// them, so a page can put them where it likes: the settings pages in a Playback section, a
+/// playlist's editor inside its Settings disclosure. `resetTitle`, when given, is what the reset
+/// button says instead of naming the value it goes back to (a playlist has no one value to go
+/// back to: it goes back to following each source).
+struct PlaybackSettingsRows: View {
+    let settings: SettingsView
+    let unsetLabel: String
+    let resetTitle: String?
+    let onChange: (SettingChange) -> Void
+
+    var body: some View {
+        skipRow("Skip forward", settings.skipForwardSecs, SettingChange.skipForwardSecs)
+        skipRow("Skip back", settings.skipBackSecs, SettingChange.skipBackSecs)
+        SettingRow(
+            title: "Rewind on resume",
+            setting: settings.resumeRewindSecs,
+            presets: SettingsPresets.rewind,
+            zeroLabel: "Off",
+            unsetLabel: unsetLabel,
+            resetTitle: resetTitle,
+            onChange: { onChange(.resumeRewindSecs($0)) },
+        )
     }
 
     private func skipRow(
@@ -67,6 +89,7 @@ struct PlaybackSettingsSection: View {
             presets: SettingsPresets.skip,
             zeroLabel: nil,
             unsetLabel: unsetLabel,
+            resetTitle: resetTitle,
             onChange: { onChange(change($0)) },
         )
     }
@@ -82,6 +105,8 @@ struct SettingRow: View {
     let presets: [UInt32]
     let zeroLabel: String?
     let unsetLabel: String
+    /// What the reset button says; `nil` names the value it goes back to ("Reset to 30s").
+    var resetTitle: String?
     let onChange: (UInt32?) -> Void
 
     var body: some View {
@@ -102,7 +127,7 @@ struct SettingRow: View {
 
     @ViewBuilder private var status: some View {
         if setting.isSet {
-            Button("Reset to \(SettingsPresets.label(setting.resetValue, zero: zeroLabel))") {
+            Button(resetTitle ?? "Reset to \(SettingsPresets.label(setting.resetValue, zero: zeroLabel))") {
                 onChange(nil)
             }
             // Borderless, or the picker claims the whole list row and swallows the tap.

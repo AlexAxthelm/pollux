@@ -760,8 +760,8 @@ impl App for Pollux {
             }),
             Event::ConfirmPlaylistLoop => tracked(model, None, playlist_editor::loops::confirm),
             Event::CancelPlaylistLoop => playlist_editor::loops::cancel(model),
-            Event::SetPlaylistDraftNextEpisode(value) => {
-                tracked(model, None, |m| playlist_editor::set_next_episode(m, value))
+            Event::SetPlaylistDraftSetting(change) => {
+                tracked(model, None, |m| playlist_editor::set_setting(m, change))
             }
             Event::AddPlaylistRule { kind } => {
                 tracked(model, None, |m| playlist_editor::rules::add(m, kind))
@@ -1645,9 +1645,9 @@ pub enum Event {
     ConfirmPlaylistLoop,
     /// The listener said not to: the held choice is dropped.
     CancelPlaylistLoop,
-    /// The listener chose the playlist's Next episode setting in the editor; `None` resets it to
-    /// follow the global one. Saved with the playlist.
-    SetPlaylistDraftNextEpisode(Option<crate::settings::NextEpisode>),
+    /// The listener changed one of the playlist's settings in the editor (`None` in the change
+    /// resets it to follow the level above). Saved with the playlist.
+    SetPlaylistDraftSetting(SettingChange),
     /// The listener added a rule of this kind at the bottom of the Rules section.
     AddPlaylistRule {
         kind: RuleKind,

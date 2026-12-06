@@ -110,7 +110,7 @@ the screen only offers the presets.
   - the other sections (next-episode behavior, library, downloads and storage, refresh interval,
     gestures, notifications, appearance, advanced) and the **Advanced** filter
     ([[US-0233 Advanced settings depend on what is being edited]]);
-  - playlist and episode settings pages beyond the editor's **Next episode** (a playlist's own value is saved and used when it advances; the global value has no control yet), and playlists on the context stack;
+  - episode settings pages, a playlist's settings page outside the editor, and the global control for **Next episode** (a playlist's skip, rewind and next-episode values are set in its editor, saved and used; see [[settings-cascade]], "Settings along the route");
   - a list of subscriptions and playlists on the global page (see Subscription and playlist
     settings above); a subscription's page is reached only from its own page for now;
   - the **Advanced** filter on a subscription's page: none of the three settings is advanced yet;

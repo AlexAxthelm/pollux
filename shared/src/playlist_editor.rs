@@ -27,7 +27,7 @@ use crate::domain::{Playlist, PlaylistRule, PlaylistSource, PlaylistSourceEntry,
 use crate::effect::Effect;
 use crate::model::Model;
 use crate::playlists::{PlaylistNotice, PlaylistNoticeKind};
-use crate::settings::{self, NextEpisode, SettingChange, SettingsScope};
+use crate::settings::{self, SettingChange, Settings, SettingsScope};
 use crate::view_model::{
     EditorSourceKind, EditorSourceView, NextEpisodeSettingView, PlaylistEditorView,
 };
@@ -64,12 +64,12 @@ pub struct PlaylistEditor {
     pub pending_shows: Option<crate::playlist_resolver::RequiredShows>,
     /// The preview of the draft's list, while the shell is showing it (`preview.rs`).
     pub preview: Option<crate::playlist_view::OpenPlaylist>,
-    /// The playlist's own **Next episode** setting as the draft has it: `None` follows the global
-    /// one. It is saved after the playlist is, as the playlist's settings document, and only when
-    /// it has changed (`on_saved`).
-    pub next_episode: Option<NextEpisode>,
-    /// What the setting was when the editor opened.
-    pub saved_next_episode: Option<NextEpisode>,
+    /// The playlist's own settings as the draft has them: a setting that is `None` follows the
+    /// level above (each source, for the playback settings). They are saved after the playlist is,
+    /// as its settings document, and only the ones that changed (`on_saved`).
+    pub settings: Settings,
+    /// The settings as they were when the editor opened.
+    pub saved_settings: Settings,
     /// A choice of sources held until the listener says whether to make a loop (`loops.rs`).
     pub pending_loop: Option<loops::PendingLoop>,
     /// What can be undone and redone (`history.rs`).
@@ -83,7 +83,7 @@ impl PlaylistEditor {
 
     /// A new playlist is always unsaved work; a saved one is when it differs from what is saved.
     fn is_dirty(&self) -> bool {
-        self.saved.as_ref() != Some(&self.draft) || self.next_episode != self.saved_next_episode
+        self.saved.as_ref() != Some(&self.draft) || self.settings != self.saved_settings
     }
 }
 
@@ -107,8 +107,8 @@ pub(crate) fn new_blank(model: &mut Model) -> Cmd {
         held: None,
         pending_shows: None,
         preview: None,
-        next_episode: None,
-        saved_next_episode: None,
+        settings: Settings::default(),
+        saved_settings: Settings::default(),
         pending_loop: None,
         history: history::History::default(),
     });
@@ -130,10 +130,11 @@ pub(crate) fn edit(model: &mut Model, playlist_id: &str) -> Cmd {
     else {
         return Command::done();
     };
-    let next_episode = model
+    let settings = model
         .playlist_settings
         .get(playlist_id)
-        .and_then(|s| s.next_episode);
+        .cloned()
+        .unwrap_or_default();
     model.playlist_editor = Some(PlaylistEditor {
         draft: playlist.clone(),
         saved: Some(playlist),
@@ -143,8 +144,8 @@ pub(crate) fn edit(model: &mut Model, playlist_id: &str) -> Cmd {
         held: None,
         pending_shows: None,
         preview: None,
-        next_episode,
-        saved_next_episode: next_episode,
+        settings: settings.clone(),
+        saved_settings: settings,
         pending_loop: None,
         history: history::History::default(),
     });
@@ -248,13 +249,17 @@ pub(crate) fn move_source(model: &mut Model, entry_id: &str, to: usize) -> Cmd {
     counts::after_edit(model)
 }
 
-/// Sets the draft's **Next episode** setting, or with `None` returns it to following the global
-/// one. Saved with the playlist, not before.
-pub(crate) fn set_next_episode(model: &mut Model, value: Option<NextEpisode>) -> Cmd {
+/// Changes one of the draft's settings (`None` in the change resets it to follow the level above).
+/// A value outside what the setting accepts is ignored, as at any level. Saved with the playlist,
+/// not before.
+pub(crate) fn set_setting(model: &mut Model, change: SettingChange) -> Cmd {
+    if !change.is_valid() {
+        return Command::done();
+    }
     let Some(editor) = draft_mut(model) else {
         return Command::done();
     };
-    editor.next_episode = value;
+    editor.settings.apply(change);
     render()
 }
 
@@ -306,23 +311,16 @@ pub(crate) fn on_saved(model: &mut Model, result: &StorageResult) -> Cmd {
         return render();
     }
     let saved = editor.draft.clone();
-    // The setting is written once the playlist is: a playlist that did not save leaves no
-    // document of settings behind, and one that has not changed writes nothing.
-    let setting = (editor.next_episode != editor.saved_next_episode)
-        .then_some((saved.id.clone(), editor.next_episode));
+    let saved_id = saved.id.clone();
+    // The settings are written once the playlist is: a playlist that did not save leaves no
+    // document of settings behind, and the ones that have not changed are not written.
+    let changes = editor.settings.changes_from(&editor.saved_settings);
     model.playlist_editor = None;
     match model.playlists.iter_mut().find(|p| p.id == saved.id) {
         Some(existing) => *existing = saved,
         None => model.playlists.push(saved),
     }
-    let settings = match setting {
-        Some((id, value)) => settings::set(
-            model,
-            SettingsScope::Playlist(id),
-            SettingChange::NextEpisode(value),
-        ),
-        None => Command::done(),
-    };
+    let settings = settings::set_many(model, SettingsScope::Playlist(saved_id), changes);
     // What the playlists hold has changed: the library's numbers, and the page if one is open.
     crate::library_stats::on_shown(model)
         .and(crate::playlist_view::refresh_if_open(model))
@@ -426,13 +424,18 @@ pub(crate) fn view(model: &Model) -> Option<PlaylistEditorView> {
         loop_prompt: loops::prompt(model),
         can_undo: editor.history.can_undo(),
         can_redo: editor.history.can_redo(),
+        // A reset gives what the global setting says, so that is what an unset value shows. A
+        // playlist's own page cannot show one inherited value, since it varies by source.
+        settings: settings::settings_view(
+            &editor.settings,
+            &settings::resolve([&model.global_settings]),
+        ),
         next_episode: {
-            // A reset gives what the global setting says, so that is what an unset value shows.
             let follows = settings::resolve([&model.global_settings]).next_episode;
             NextEpisodeSettingView {
-                value: editor.next_episode.unwrap_or(follows),
+                value: editor.settings.next_episode.unwrap_or(follows),
                 reset_value: follows,
-                is_set: editor.next_episode.is_some(),
+                is_set: editor.settings.next_episode.is_some(),
             }
         },
     })

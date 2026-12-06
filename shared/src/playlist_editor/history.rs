@@ -17,7 +17,7 @@ use crux_core::{render::render, Command};
 use super::{counts, Cmd, EditorStatus, PlaylistEditor};
 use crate::domain::Playlist;
 use crate::model::Model;
-use crate::settings::NextEpisode;
+use crate::settings::Settings;
 
 /// How many steps are kept. The oldest is forgotten past this.
 const MAX_STEPS: usize = 100;
@@ -26,7 +26,7 @@ const MAX_STEPS: usize = 100;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Snapshot {
     draft: Playlist,
-    next_episode: Option<NextEpisode>,
+    settings: Settings,
 }
 
 /// The steps that can be undone and redone, and the run of merged edits in progress.
@@ -51,13 +51,13 @@ impl History {
 fn snapshot(editor: &PlaylistEditor) -> Snapshot {
     Snapshot {
         draft: editor.draft.clone(),
-        next_episode: editor.next_episode,
+        settings: editor.settings.clone(),
     }
 }
 
 fn restore(editor: &mut PlaylistEditor, snapshot: Snapshot) {
     editor.draft = snapshot.draft;
-    editor.next_episode = snapshot.next_episode;
+    editor.settings = snapshot.settings;
     editor.pending_loop = None;
     editor.status = EditorStatus::Editing;
 }

@@ -120,7 +120,7 @@ struct PlaylistEditorWiringTests {
         try await waitFor { !core.view.library.loading }
         core.update(.newPlaylist)
         core.update(.renamePlaylistDraft("Top"))
-        core.update(.setPlaylistDraftNextEpisode(.fromTheTop))
+        core.update(.setPlaylistDraftSetting(.nextEpisode(.fromTheTop)))
         #expect(core.view.playlistEditor?.nextEpisode.isSet == true)
         core.update(.savePlaylistDraft)
         try await waitFor { core.view.playlistEditor == nil }
@@ -195,5 +195,33 @@ struct PlaylistEditorWiringTests {
         #expect(core.view.playlistEditor?.name == "Top")
         #expect(core.view.playlistEditor?.rules.count == 2)
         #expect(core.view.playlistEditor?.canRedo == false)
+    }
+
+    @Test @MainActor func `a playlist's skip and rewind are saved in its settings document`() async throws {
+        let (core, db) = try makeCore()
+        try await waitFor { !core.view.library.loading }
+        core.update(.newPlaylist)
+        core.update(.renamePlaylistDraft("Commute"))
+        // Unset, a playlist's playback settings follow each source.
+        #expect(core.view.playlistEditor?.settings.skipForwardSecs.isSet == false)
+        core.update(.setPlaylistDraftSetting(.skipForwardSecs(60)))
+        core.update(.setPlaylistDraftSetting(.resumeRewindSecs(0)))
+        core.update(.setPlaylistDraftSetting(.skipBackSecs(0))) // not accepted: no change
+        #expect(core.view.playlistEditor?.settings.skipBackSecs.isSet == false)
+        core.update(.savePlaylistDraft)
+        try await waitFor { core.view.playlistEditor == nil }
+        let id = try #require(try await stored(db).first?.id)
+
+        try await waitFor {
+            guard case let .allSettings(saved) = try await db.execute(.loadAllSettings) else { return false }
+            return saved.contains {
+                $0.scope == .playlist(id) && $0.json.contains("\"skip_forward_secs\":60")
+                    && $0.json.contains("\"resume_rewind_secs\":0")
+            }
+        }
+        core.update(.editPlaylist(playlistId: id))
+        #expect(core.view.playlistEditor?.settings.skipForwardSecs.value == 60)
+        #expect(core.view.playlistEditor?.settings.skipForwardSecs.isSet == true)
+        #expect(core.view.playlistEditor?.dirty == false)
     }
 }

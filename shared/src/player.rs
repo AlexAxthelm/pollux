@@ -42,7 +42,7 @@ use crate::effect::Effect;
 use crate::html::strip_html_preview;
 use crate::model::{ActivePlayback, Model};
 use crate::playlist_advance;
-use crate::settings::{resolve, ResolvedSettings};
+use crate::settings::resolve_for_route;
 use crate::view_model::PlayerView;
 
 #[cfg(test)]
@@ -305,21 +305,6 @@ pub(crate) fn is_current(model: &Model, session: u32) -> bool {
         .is_some_and(|a| a.session == session)
 }
 
-/// The settings that apply to playing `episode` right now: its own subscription's, then the
-/// global ones (ADR-0044). The playlists on the route to the episode join between them when
-/// playback can start from one, most local first, so callers don't change when they do. The
-/// subscription is the episode's own, which is always in the stack, whatever started playback.
-///
-/// Resolved where it is used, not cached, so a change to a setting applies to the next skip or
-/// resume. That includes `player_view`, which runs on every render, position ticks among them:
-/// it is a hash lookup and a few comparisons, nothing next to the rest of the render. If a
-/// measurement ever says otherwise, cache the resolved values on `ActivePlayback` and refresh
-/// them when a setting or the episode changes.
-fn playback_settings(model: &Model, episode: &Episode) -> ResolvedSettings {
-    let subscription = model.subscription_settings.get(&episode.subscription_id);
-    resolve(subscription.into_iter().chain([&model.global_settings]))
-}
-
 /// Starts playing `episode_id` from the feed on screen. If it is already the active episode it
 /// carries on in place, now played from this show (ADR-0029: playing from a show makes the show
 /// the active context).
@@ -369,6 +354,10 @@ pub(crate) fn resume_in_context(
         active.context_save_failures = 0;
         save_play_context(&active.episode.id, &source, &route)
     });
+    if changed {
+        // The same episode now played from another context takes that context's settings.
+        crate::settings::refresh_active(model);
+    }
     let resumed = play(model);
     match save {
         Some(save) => save.and(resumed).and(render()),
@@ -403,7 +392,9 @@ pub(crate) fn start_episode(
         PlaybackStatus::Played => 0,
         _ => episode.playback_position_secs.unwrap_or(0),
     };
-    let start = saved.saturating_sub(playback_settings(model, &episode).resume_rewind_secs);
+    // The settings along the route it is played by, resolved now and kept with the episode.
+    let settings = resolve_for_route(model, &episode.subscription_id, &route);
+    let start = saved.saturating_sub(settings.resume_rewind_secs);
 
     let mut playing_episode = episode.clone();
     playing_episode.playback_status = PlaybackStatus::InProgress;
@@ -420,6 +411,7 @@ pub(crate) fn start_episode(
         media: media.clone(),
         source: source.clone(),
         route: route.clone(),
+        settings,
         loaded: true,
         last_checkpoint_secs: start,
         resume_after_interruption: false,
@@ -484,7 +476,7 @@ pub(crate) fn play(model: &mut Model) -> Cmd {
     let rewind = model
         .active_playback
         .as_ref()
-        .map(|a| playback_settings(model, &a.episode).resume_rewind_secs);
+        .map(|a| a.settings.resume_rewind_secs);
     let (Some(rewind), Some(active)) = (rewind, model.active_playback.as_mut()) else {
         return Command::done();
     };
@@ -651,24 +643,22 @@ pub(crate) fn seek_to(model: &mut Model, secs: u32) -> Cmd {
 }
 
 pub(crate) fn skip_forward(model: &mut Model) -> Cmd {
-    let Some((position, skip)) = model.active_playback.as_ref().map(|a| {
-        (
-            a.position_secs,
-            playback_settings(model, &a.episode).skip_forward_secs,
-        )
-    }) else {
+    let Some((position, skip)) = model
+        .active_playback
+        .as_ref()
+        .map(|a| (a.position_secs, a.settings.skip_forward_secs))
+    else {
         return Command::done();
     };
     seek_to(model, position.saturating_add(skip))
 }
 
 pub(crate) fn skip_back(model: &mut Model) -> Cmd {
-    let Some((position, skip)) = model.active_playback.as_ref().map(|a| {
-        (
-            a.position_secs,
-            playback_settings(model, &a.episode).skip_back_secs,
-        )
-    }) else {
+    let Some((position, skip)) = model
+        .active_playback
+        .as_ref()
+        .map(|a| (a.position_secs, a.settings.skip_back_secs))
+    else {
         return Command::done();
     };
     seek_to(model, position.saturating_sub(skip))
@@ -868,15 +858,20 @@ pub(crate) fn on_context_loaded(model: &mut Model, result: StorageResult) -> Cmd
         return clear_play_context();
     }
     let position = episode.playback_position_secs.unwrap_or(0);
+    // A route that will not read (written by a newer build, or damaged) must not cost the
+    // listener their episode, so it restores as no route. Two things depend on the route and
+    // degrade: settings, which fall back to the show and the globals, and the move-on when the
+    // episode ends, which has no copy to name and so continues after the first copy of the
+    // episode in its playlist (`Anchor::is_occurrence`).
+    let route: PlaybackRoute = serde_json::from_str(&route_json).unwrap_or_default();
+    // Resolved from the settings read so far; they are resolved again when the saved settings
+    // arrive, if they had not yet (`settings::on_loaded`).
+    let settings = resolve_for_route(model, &episode.subscription_id, &route);
     model.active_playback = Some(ActivePlayback {
         media: source_for(&episode),
         source,
-        // A route that will not read (written by a newer build, or damaged) must not cost
-        // the listener their episode, so it restores as no route. Two things depend on the
-        // route and degrade: settings, which fall back to the show and the globals, and the
-        // move-on when the episode ends, which has no copy to name and so continues after the
-        // first copy of the episode in its playlist (`Anchor::is_occurrence`).
-        route: serde_json::from_str(&route_json).unwrap_or_default(),
+        route,
+        settings,
         episode,
         session: 0,
         position_secs: position,
@@ -935,7 +930,7 @@ pub(crate) fn on_backgrounded(model: &mut Model) -> Cmd {
 
 pub(crate) fn player_view(model: &Model) -> Option<PlayerView> {
     let active = model.active_playback.as_ref()?;
-    let settings = playback_settings(model, &active.episode);
+    let settings = active.settings;
     let subscription = model
         .subscriptions
         .iter()

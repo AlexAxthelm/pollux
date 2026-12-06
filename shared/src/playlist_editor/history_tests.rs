@@ -5,7 +5,7 @@ use crux_core::App;
 use crate::capabilities::storage::StorageResult;
 use crate::domain::{Playlist, PlaylistRule, PlaylistSource, Polarity, RuleKind, SourcePicker};
 use crate::model::Model;
-use crate::settings::NextEpisode;
+use crate::settings::{NextEpisode, SettingChange};
 use crate::view_model::PlaylistEditorView;
 use crate::{Event, Pollux};
 
@@ -135,7 +135,7 @@ fn every_kind_of_edit_is_a_step_that_can_be_taken_back() {
     send(&mut model, Event::RemovePlaylistRule { index: 0 });
     send(
         &mut model,
-        Event::SetPlaylistDraftNextEpisode(Some(NextEpisode::FromTheTop)),
+        Event::SetPlaylistDraftSetting(SettingChange::NextEpisode(Some(NextEpisode::FromTheTop))),
     );
     assert_eq!(targets(&model), vec!["a"]);
     assert_eq!(view(&model).rules.len(), 1);
@@ -257,7 +257,10 @@ fn an_edit_that_changes_nothing_is_not_a_step() {
             entry_id: "nope".into(),
         },
     );
-    send(&mut model, Event::SetPlaylistDraftNextEpisode(None));
+    send(
+        &mut model,
+        Event::SetPlaylistDraftSetting(SettingChange::NextEpisode(None)),
+    );
     send(
         &mut model,
         Event::AddPlaylistRule {

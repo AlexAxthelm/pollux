@@ -1532,3 +1532,152 @@ fn the_playlists_own_value_wins_over_the_global_one() {
     let effects = finishing_a2(&mut model, unplayed);
     assert_eq!(requests_episode(&effects).as_deref(), Some("a1"));
 }
+
+// --- Settings along the route the episode is played by (ADR-0044) ---
+
+use crate::domain::PlaylistSourceEntry as Entry;
+use crate::settings::{SettingChange, SettingsScope};
+
+fn settings_with_skip(secs: u32) -> Settings {
+    Settings {
+        skip_forward_secs: Some(secs),
+        ..Settings::default()
+    }
+}
+
+/// A includes B and B has show a. Returns the model and the route of an episode of `a` played
+/// from A (through A's entry for B and B's entry for the show), and that of one played from B.
+fn a_includes_b() -> (Model, PlaybackRoute, PlaybackRoute) {
+    let b = playlist("b", vec![show("a")], vec![]);
+    let a_entry = Entry::new(PlaylistSource::Playlist { id: "b".into() });
+    let from_a = PlaybackRoute::from_playlist_steps([
+        ("a".to_string(), a_entry.id.clone()),
+        ("b".to_string(), b.sources[0].id.clone()),
+    ]);
+    let from_b = PlaybackRoute::from_playlist_steps([("b".to_string(), b.sources[0].id.clone())]);
+    let a = playlist("a", vec![a_entry], vec![]);
+    (model_with(vec![a, b]), from_a, from_b)
+}
+
+fn skip_in_effect(model: &Model) -> u32 {
+    model
+        .active_playback
+        .as_ref()
+        .expect("something is playing")
+        .settings
+        .skip_forward_secs
+}
+
+#[test]
+fn an_episode_uses_the_settings_of_the_route_it_was_played_by() {
+    let (mut model, from_a, from_b) = a_includes_b();
+    model
+        .playlist_settings
+        .insert("a".into(), settings_with_skip(60));
+    model
+        .playlist_settings
+        .insert("b".into(), settings_with_skip(20));
+
+    playing_by(&mut model, "a", "a2", "a", &three(), Some(&from_a));
+    assert_eq!(skip_in_effect(&model), 60);
+    // The skip button really jumps by it.
+    send(&mut model, Event::SkipForward);
+    assert_eq!(
+        model.active_playback.as_ref().map(|a| a.position_secs),
+        Some(60)
+    );
+
+    // From B, B is the most local.
+    playing_by(&mut model, "b", "a2", "a", &three(), Some(&from_b));
+    assert_eq!(skip_in_effect(&model), 20);
+}
+
+#[test]
+fn a_show_started_episode_does_not_take_a_playlists_settings() {
+    let (mut model, _, _) = a_includes_b();
+    model
+        .playlist_settings
+        .insert("a".into(), settings_with_skip(60));
+    model
+        .playlist_settings
+        .insert("b".into(), settings_with_skip(20));
+    model.global_settings = settings_with_skip(75);
+    // Playing it from its show: no route, so the show, then global.
+    send(&mut model, Event::SelectSubscription("a".into()));
+    model.episodes = vec![full("a2", "a")];
+    send(&mut model, Event::PlayEpisode("a2".into()));
+    assert_eq!(skip_in_effect(&model), 75);
+}
+
+#[test]
+fn a_setting_edited_at_a_level_on_the_route_applies_at_once() {
+    let (mut model, from_a, _) = a_includes_b();
+    model
+        .playlist_settings
+        .insert("a".into(), settings_with_skip(60));
+    playing_by(&mut model, "a", "a2", "a", &three(), Some(&from_a));
+    assert_eq!(skip_in_effect(&model), 60);
+
+    let _ = crate::settings::set(
+        &mut model,
+        SettingsScope::Playlist("a".into()),
+        SettingChange::SkipForwardSecs(Some(45)),
+    );
+    assert_eq!(skip_in_effect(&model), 45);
+    // Resetting it falls through to the next level up the route, then the app default.
+    let _ = crate::settings::set(
+        &mut model,
+        SettingsScope::Playlist("a".into()),
+        SettingChange::SkipForwardSecs(None),
+    );
+    assert_eq!(skip_in_effect(&model), crate::defaults::SKIP_FORWARD_SECS);
+}
+
+#[test]
+fn with_a_step_of_the_route_gone_the_episode_keeps_the_values_it_has() {
+    let (mut model, from_a, _) = a_includes_b();
+    model
+        .playlist_settings
+        .insert("a".into(), settings_with_skip(60));
+    playing_by(&mut model, "a", "a2", "a", &three(), Some(&from_a));
+    assert_eq!(skip_in_effect(&model), 60);
+
+    // B is deleted while the episode plays, through the real event.
+    send(
+        &mut model,
+        Event::PlaylistDeleted {
+            playlist_id: "b".into(),
+            result: Box::new(StorageResult::Success),
+        },
+    );
+    assert_eq!(skip_in_effect(&model), 60, "the values are kept");
+
+    // A later edit at a level that still exists cannot be worked out along the broken route, so it
+    // applies from the next episode.
+    let _ = crate::settings::set(
+        &mut model,
+        SettingsScope::Playlist("a".into()),
+        SettingChange::SkipForwardSecs(Some(45)),
+    );
+    assert_eq!(skip_in_effect(&model), 60);
+}
+
+#[test]
+fn settings_that_arrive_after_the_episode_was_restored_reach_it() {
+    let (mut model, from_a, _) = a_includes_b();
+    playing_by(&mut model, "a", "a2", "a", &three(), Some(&from_a));
+    assert_eq!(skip_in_effect(&model), crate::defaults::SKIP_FORWARD_SECS);
+
+    // The saved settings are read after the play context was restored.
+    model.settings_loaded = false;
+    send(
+        &mut model,
+        Event::SettingsLoaded(Box::new(StorageResult::AllSettings(vec![
+            crate::settings::SavedSettings {
+                scope: SettingsScope::Playlist("a".into()),
+                json: r#"{"skip_forward_secs":60}"#.into(),
+            },
+        ]))),
+    );
+    assert_eq!(skip_in_effect(&model), 60);
+}

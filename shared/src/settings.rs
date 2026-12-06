@@ -11,8 +11,9 @@
 //! only takes the layers that apply, most local first, and the first one that sets a value
 //! wins. Adding a level is adding a layer to the list, not a change here.
 //!
-//! The global and subscription levels exist so far. Each is saved as one JSON document, written
-//! by the core and kept opaque by the shell (ADR-0045).
+//! The global, subscription and playlist levels exist. Each is saved as one JSON document, written
+//! by the core and kept opaque by the shell (ADR-0045). `resolve_for_route` builds the layers for
+//! an episode played by a route: the playlists on it, then its show, then global.
 
 use std::ops::RangeInclusive;
 
@@ -22,8 +23,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::capabilities::storage::{StorageOperation, StorageResult};
 use crate::defaults::{RESUME_REWIND_SECS, SKIP_BACKWARD_SECS, SKIP_FORWARD_SECS};
+use crate::domain::{PlaybackRoute, RouteStep};
 use crate::effect::Effect;
 use crate::model::Model;
+use crate::playlists::find_playlist;
 use crate::view_model::{SettingValue, SettingsView};
 use crate::Event;
 
@@ -197,7 +200,26 @@ impl Settings {
         })
     }
 
-    fn apply(&mut self, change: SettingChange) {
+    /// The changes that turn `saved` into `self`, one for each setting that differs: what a level
+    /// saved from an editor writes.
+    pub(crate) fn changes_from(&self, saved: &Settings) -> Vec<SettingChange> {
+        let mut changes = Vec::new();
+        if self.skip_forward_secs != saved.skip_forward_secs {
+            changes.push(SettingChange::SkipForwardSecs(self.skip_forward_secs));
+        }
+        if self.skip_back_secs != saved.skip_back_secs {
+            changes.push(SettingChange::SkipBackSecs(self.skip_back_secs));
+        }
+        if self.resume_rewind_secs != saved.resume_rewind_secs {
+            changes.push(SettingChange::ResumeRewindSecs(self.resume_rewind_secs));
+        }
+        if self.next_episode != saved.next_episode {
+            changes.push(SettingChange::NextEpisode(self.next_episode));
+        }
+        changes
+    }
+
+    pub(crate) fn apply(&mut self, change: SettingChange) {
         match change {
             SettingChange::SkipForwardSecs(v) => self.skip_forward_secs = v,
             SettingChange::SkipBackSecs(v) => self.skip_back_secs = v,
@@ -361,6 +383,8 @@ pub(crate) fn on_loaded(model: &mut Model, result: StorageResult) -> Cmd {
             touched.push(scope);
         }
     }
+    // What was read may change the settings of an episode restored before it arrived.
+    refresh_active(model);
     let mut cmd = render();
     for scope in touched {
         cmd = cmd.and(save(model, scope));
@@ -377,18 +401,86 @@ pub(crate) fn on_loaded(model: &mut Model, result: StorageResult) -> Cmd {
 /// removed would create a document for it. Nothing sends that today (there is no unsubscribe);
 /// see "Effect on settings" in `subscription-unsubscribe`.
 pub(crate) fn set(model: &mut Model, scope: SettingsScope, change: SettingChange) -> Cmd {
-    // A value outside what the setting accepts is ignored: nothing changes, is queued or is
-    // saved, so a saved value and a live one follow the same rule (it would be dropped as bad
-    // on the next launch otherwise).
-    if !change.is_valid() {
+    set_many(model, scope, vec![change])
+}
+
+/// Several settings changed at one level together (an editor saving the playlist's settings):
+/// each valid one takes effect at once and the level is saved once.
+pub(crate) fn set_many(
+    model: &mut Model,
+    scope: SettingsScope,
+    changes: Vec<SettingChange>,
+) -> Cmd {
+    let valid: Vec<SettingChange> = changes.into_iter().filter(|c| c.is_valid()).collect();
+    if valid.is_empty() {
         return Command::done();
     }
-    level_mut(model, &scope).apply(change);
+    for change in &valid {
+        level_mut(model, &scope).apply(*change);
+    }
+    refresh_active(model);
     if !model.settings_loaded {
-        model.pending_settings.push((scope, change));
+        model
+            .pending_settings
+            .extend(valid.into_iter().map(|change| (scope.clone(), change)));
         return render();
     }
     save(model, scope).and(render())
+}
+
+/// The settings in effect for an episode played by `route`, most local first: each playlist on
+/// the route from the one playback started from down to the one the episode came through, then the
+/// episode's own show, then the global level (ADR-0044). A playlist that has set nothing, one that
+/// is gone, and a queue step contribute nothing, so an unset value falls through to the next level.
+pub(crate) fn resolve_for_route(
+    model: &Model,
+    subscription_id: &str,
+    route: &PlaybackRoute,
+) -> ResolvedSettings {
+    let playlists = route.origin().iter().filter_map(|step| match step {
+        RouteStep::Playlist { playlist_id, .. } => model.playlist_settings.get(playlist_id),
+        RouteStep::Queue => None,
+    });
+    resolve(
+        playlists
+            .chain(model.subscription_settings.get(subscription_id))
+            .chain([&model.global_settings]),
+    )
+}
+
+/// Whether every step of `route` still exists: its playlist, and the source entry the episode
+/// came through. Before the playlists have been read it is not known to be gone, so it counts as
+/// there.
+pub(crate) fn route_intact(model: &Model, route: &PlaybackRoute) -> bool {
+    route.origin().iter().all(|step| match step {
+        RouteStep::Playlist {
+            playlist_id,
+            entry_id,
+        } => {
+            !model.playlists_loaded
+                || find_playlist(model, playlist_id)
+                    .is_some_and(|p| p.sources.iter().any(|e| e.id == *entry_id))
+        }
+        RouteStep::Queue => true,
+    })
+}
+
+/// Resolves the playing episode's settings again, after a setting changed. The values are taken
+/// when an episode starts and kept with it; one that is edited at a level on its route applies
+/// at once, but only while every step of the route still exists. With a playlist or a source gone
+/// the episode keeps the values it has until it ends, because the one resolved copy cannot be
+/// worked out again (ADR-0044).
+pub(crate) fn refresh_active(model: &mut Model) {
+    let Some(active) = model.active_playback.as_ref() else {
+        return;
+    };
+    if !route_intact(model, &active.route) {
+        return;
+    }
+    let resolved = resolve_for_route(model, &active.episode.subscription_id, &active.route);
+    if let Some(active) = model.active_playback.as_mut() {
+        active.settings = resolved;
+    }
 }
 
 /// The settings write resolved. A failure leaves the change in effect for this run but
@@ -1518,5 +1610,139 @@ mod tests {
             fresh.playlist_settings["p"].next_episode,
             Some(NextEpisode::FromTheTop)
         );
+    }
+
+    // --- Resolving along a route (ADR-0044) ---
+
+    use crate::domain::{Playlist, PlaylistSource, PlaylistSourceEntry};
+
+    fn skip(secs: u32) -> Settings {
+        Settings {
+            skip_forward_secs: Some(secs),
+            ..Settings::default()
+        }
+    }
+
+    /// A includes B, and B has show s. Returns the model and the route of an episode of s played
+    /// from A (through A's entry for B and B's entry for s).
+    fn a_includes_b() -> (Model, PlaybackRoute) {
+        let b_entry = PlaylistSourceEntry::new(PlaylistSource::Subscription { id: "s".into() });
+        let a_entry = PlaylistSourceEntry::new(PlaylistSource::Playlist { id: "b".into() });
+        let route = PlaybackRoute::from_playlist_steps([
+            ("a".to_string(), a_entry.id.clone()),
+            ("b".to_string(), b_entry.id.clone()),
+        ]);
+        let model = Model {
+            playlists: vec![
+                Playlist {
+                    id: "a".into(),
+                    name: "A".into(),
+                    sources: vec![a_entry],
+                    rules: vec![],
+                },
+                Playlist {
+                    id: "b".into(),
+                    name: "B".into(),
+                    sources: vec![b_entry],
+                    rules: vec![],
+                },
+            ],
+            playlists_loaded: true,
+            ..Model::default()
+        };
+        (model, route)
+    }
+
+    fn forward(model: &Model, route: &PlaybackRoute) -> u32 {
+        resolve_for_route(model, "s", route).skip_forward_secs
+    }
+
+    #[test]
+    fn the_playlist_playback_started_from_is_the_most_local() {
+        let (mut model, route) = a_includes_b();
+        model.playlist_settings.insert("a".into(), skip(60));
+        model.playlist_settings.insert("b".into(), skip(20));
+        // From A, A's 60 wins over B's 20.
+        assert_eq!(forward(&model, &route), 60);
+        // From B, the route is only B's step, so B's 20.
+        let from_b = PlaybackRoute::from_playlist_steps([("b".to_string(), {
+            model.playlists[1].sources[0].id.clone()
+        })]);
+        assert_eq!(forward(&model, &from_b), 20);
+    }
+
+    #[test]
+    fn an_unset_value_falls_through_the_route_then_the_show_then_global() {
+        let (mut model, route) = a_includes_b();
+        // A sets nothing, so B's applies.
+        model.playlist_settings.insert("b".into(), skip(20));
+        assert_eq!(forward(&model, &route), 20);
+        // Neither: the show's own.
+        model.playlist_settings.clear();
+        model.subscription_settings.insert("s".into(), skip(45));
+        assert_eq!(forward(&model, &route), 45);
+        // A playlist's value beats the show's.
+        model.playlist_settings.insert("a".into(), skip(60));
+        assert_eq!(forward(&model, &route), 60);
+        // None: global, else the app default.
+        model.playlist_settings.clear();
+        model.subscription_settings.clear();
+        model.global_settings = skip(75);
+        assert_eq!(forward(&model, &route), 75);
+        model.global_settings = Settings::default();
+        assert_eq!(forward(&model, &route), SKIP_FORWARD_SECS);
+    }
+
+    #[test]
+    fn settings_resolve_one_at_a_time_along_the_route() {
+        let (mut model, route) = a_includes_b();
+        model.playlist_settings.insert("a".into(), skip(60));
+        model.playlist_settings.insert(
+            "b".into(),
+            Settings {
+                skip_back_secs: Some(10),
+                resume_rewind_secs: Some(5),
+                ..Settings::default()
+            },
+        );
+        let resolved = resolve_for_route(&model, "s", &route);
+        assert_eq!(resolved.skip_forward_secs, 60);
+        assert_eq!(resolved.skip_back_secs, 10);
+        assert_eq!(resolved.resume_rewind_secs, 5);
+    }
+
+    #[test]
+    fn a_queue_step_and_a_missing_playlist_add_nothing() {
+        let (mut model, route) = a_includes_b();
+        model.playlist_settings.insert("a".into(), skip(60));
+        let mut steps: Vec<RouteStep> = vec![RouteStep::Queue];
+        steps.extend(route.steps().iter().cloned());
+        let queued = PlaybackRoute::try_from(steps).expect("a queue step at the head is valid");
+        assert_eq!(forward(&model, &queued), 60);
+        // A playlist that is gone has no settings: the next level up answers.
+        model.playlist_settings.remove("a");
+        model.playlist_settings.insert("b".into(), skip(20));
+        assert_eq!(forward(&model, &route), 20);
+        // No route at all (a show or the library): the show, then global.
+        model.playlist_settings.clear();
+        model.global_settings = skip(75);
+        assert_eq!(forward(&model, &PlaybackRoute::default()), 75);
+    }
+
+    #[test]
+    fn a_route_is_intact_while_every_playlist_and_entry_is_there() {
+        let (mut model, route) = a_includes_b();
+        assert!(route_intact(&model, &route));
+        assert!(route_intact(&model, &PlaybackRoute::default()));
+        // An entry removed from B.
+        model.playlists[1].sources.clear();
+        assert!(!route_intact(&model, &route));
+        // A playlist removed.
+        let (mut model, route) = a_includes_b();
+        model.playlists.remove(0);
+        assert!(!route_intact(&model, &route));
+        // Before the playlists are read nothing is known to be gone.
+        model.playlists_loaded = false;
+        assert!(route_intact(&model, &route));
     }
 }

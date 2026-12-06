@@ -24,7 +24,7 @@ pub struct ViewModel {
 /// The settings page for one level, one entry per setting. The global page and a subscription's
 /// page have this shape, and a playlist's will too. `reset_value` holds the value inherited from
 /// the level above, which is the app default at the global level.
-#[derive(Facet, Serialize, Deserialize, Clone)]
+#[derive(Facet, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct SettingsView {
     pub skip_forward_secs: SettingValue,
     pub skip_back_secs: SettingValue,
@@ -131,6 +131,10 @@ pub struct PlaylistEditorView {
     /// The preview of the draft's list, while the shell is showing it. The same shape as an open
     /// playlist's page (`PlaylistDetailView`), without the play state.
     pub preview: Option<PlaylistDetailView>,
+    /// The playlist's own playback settings (skip and rewind), as the draft has them: `is_set` is
+    /// whether the playlist sets the value, and `reset_value` is the global value, which is what a
+    /// source with none of its own gets.
+    pub settings: SettingsView,
     /// The playlist's own **Next episode** setting, as the draft has it.
     pub next_episode: NextEpisodeSettingView,
     /// A choice of sources that would make a loop, waiting for the listener to say whether to add it
