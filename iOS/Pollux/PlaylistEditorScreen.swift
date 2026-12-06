@@ -4,7 +4,7 @@ import SwiftUI
 /// The playlist editor (`playlists-editor`), shown as a sheet while the core holds a draft.
 ///
 /// The draft lives in the core: this screen sends what the listener does and shows what the core
-/// says (`PlaylistEditorView`). So far it edits the name; the sources, rules and preview come in
+/// says (`PlaylistEditorView`). It edits the name and the sources; the rules and preview come in
 /// later slices. The sheet is shown for as long as the core has a draft, so it closes by itself
 /// when a save lands.
 struct PlaylistEditorScreen: View {
@@ -14,6 +14,7 @@ struct PlaylistEditorScreen: View {
     /// the core's copy, so typing is never interrupted by the round trip.
     @State private var name: String
     @State private var confirmingDiscard = false
+    @State private var picker: SourcePicker?
     @FocusState private var nameFocused: Bool
 
     init(core: Core, editor: PlaylistEditorView) {
@@ -35,6 +36,9 @@ struct PlaylistEditorScreen: View {
                         .disabled(editor?.saving ?? false)
                 }
                 .listRowBackground(themeColors.secondaryBackground)
+                if let editor {
+                    PlaylistSourcesSection(core: core, editor: editor, picker: $picker)
+                }
                 if let error = editor?.error {
                     Section {
                         Text(error)
@@ -44,6 +48,8 @@ struct PlaylistEditorScreen: View {
                 }
             }
             .scrollContentBackground(.hidden)
+            // Always in edit mode so the source rows show their drag handles and remove buttons.
+            .environment(\.editMode, .constant(.active))
             .background(themeColors.background)
             .navigationTitle(editor?.isNew ?? true ? "New playlist" : "Edit playlist")
             .navigationBarTitleDisplayMode(.inline)
@@ -59,6 +65,13 @@ struct PlaylistEditorScreen: View {
                         Button("Save") { core.update(.savePlaylistDraft) }
                             .disabled(!(editor?.canSave ?? false))
                     }
+                }
+            }
+            // A picker is pushed rather than presented: a sheet over this sheet would make the
+            // editor's own sheet report that it was dismissed, and discard the draft.
+            .navigationDestination(item: $picker) { picker in
+                if let editor {
+                    SourcePickerScreen(core: core, editor: editor, picker: picker)
                 }
             }
             .confirmationDialog(

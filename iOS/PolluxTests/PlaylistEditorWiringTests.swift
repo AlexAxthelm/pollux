@@ -75,4 +75,24 @@ struct PlaylistEditorWiringTests {
         try await Task.sleep(for: .milliseconds(100))
         #expect(try await stored(db).isEmpty)
     }
+
+    @Test @MainActor func `chosen sources are reordered, removed and saved through the core`() async throws {
+        let (core, db) = try makeCore()
+        try await waitFor { !core.view.library.loading }
+        core.update(.newPlaylist)
+        core.update(.renamePlaylistDraft("Mixed"))
+        core.update(.choosePlaylistSources(picker: .shows, chosen: [.allShows]))
+        core.update(.choosePlaylistSources(picker: .playlists, chosen: [.playlist(id: "other")]))
+        let rows = try #require(core.view.playlistEditor?.sources)
+        #expect(rows.map(\.kind) == [.allShows, .playlist])
+
+        // Move the playlist first, then remove All shows.
+        core.update(.movePlaylistSource(entryId: rows[1].entryId, to: 0))
+        #expect(core.view.playlistEditor?.sources.map(\.entryId) == [rows[1].entryId, rows[0].entryId])
+        core.update(.removePlaylistSource(entryId: rows[0].entryId))
+        core.update(.savePlaylistDraft)
+        try await waitFor { core.view.playlistEditor == nil }
+        let saved = try #require(try await stored(db).first)
+        #expect(saved.sources.map(\.id) == [rows[1].entryId])
+    }
 }
