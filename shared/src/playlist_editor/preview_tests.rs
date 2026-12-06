@@ -301,3 +301,46 @@ fn scrolling_asks_for_the_batch_that_holds_the_rows() {
         .map(|p| p.wanted.front().copied());
     assert_eq!(wanted, Some(Some(3)));
 }
+
+#[test]
+fn a_preview_waiting_for_a_read_that_fails_says_so_and_the_editor_works_on() {
+    let mut model = Model::default();
+    send(&mut model, Event::NewPlaylist);
+    send(
+        &mut model,
+        Event::ChoosePlaylistSources {
+            picker: SourcePicker::Shows,
+            chosen: vec![PlaylistSource::Subscription { id: "a".into() }],
+        },
+    );
+    send(&mut model, Event::ShowPlaylistPreview);
+    assert_eq!(preview(&model).status, PlaylistViewStatus::Loading);
+
+    let seq = model.playlist_editor.as_ref().map_or(0, |e| e.counts_seq);
+    send(
+        &mut model,
+        Event::PlaylistEditorEpisodesRead {
+            seq,
+            result: Box::new(StorageResult::Error("db locked".into())),
+        },
+    );
+    let view = preview(&model);
+    assert_eq!(view.status, PlaylistViewStatus::Failed);
+    assert_eq!(
+        view.message.as_deref(),
+        Some("This playlist could not be loaded")
+    );
+
+    // The editor still works, and the next change asks for the episodes again.
+    send(&mut model, Event::RenamePlaylistDraft("Still works".into()));
+    assert!(super::view(&model).is_some_and(|v| v.can_save));
+    let ops = send(
+        &mut model,
+        Event::AddPlaylistRule {
+            kind: RuleKind::SortByAge,
+        },
+    );
+    assert!(ops
+        .iter()
+        .any(|op| matches!(op, StorageOperation::ListEpisodesForResolution { .. })));
+}

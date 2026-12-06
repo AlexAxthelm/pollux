@@ -678,6 +678,47 @@ fn a_refresh_that_fails_keeps_what_is_shown() {
 }
 
 #[test]
+fn a_refresh_that_fails_while_a_batch_was_out_does_not_block_reading_rows() {
+    let mut model = page_of_a(300);
+    // Batch 0 lands and batch 1 is asked for: it is out when the page is refreshed.
+    batch_read(&mut model, 0, &newest_first(300)[..100]);
+    assert_eq!(
+        model.playlist_view.as_ref().and_then(|o| o.in_flight),
+        Some(1)
+    );
+    let old = seq(&model);
+    send(
+        &mut model,
+        Event::DownloadStatePersisted {
+            episode_id: "ep00001".into(),
+            result: Box::new(StorageResult::Success),
+        },
+    );
+    // The old batch's answer comes back under the old number and is dropped; the new
+    // resolution then fails and leaves the page as it was.
+    send(
+        &mut model,
+        Event::PlaylistViewRowsFetched {
+            seq: old,
+            batch: 1,
+            result: Box::new(StorageResult::Episodes(vec![])),
+        },
+    );
+    let new = seq(&model);
+    send(
+        &mut model,
+        Event::PlaylistViewEpisodesRead {
+            seq: new,
+            result: Box::new(StorageResult::Error("db locked".into())),
+        },
+    );
+
+    // Scrolling still reads: nothing is left waiting for an answer that was dropped.
+    let effects = send(&mut model, Event::PlaylistRowsNeeded { from: 200, to: 250 });
+    assert_eq!(row_reads(&effects).len(), 1);
+}
+
+#[test]
 fn nothing_is_read_for_a_page_that_is_not_open() {
     let mut model = model_with(vec![user_playlist("p", vec![show("a")])]);
     let effects = send(

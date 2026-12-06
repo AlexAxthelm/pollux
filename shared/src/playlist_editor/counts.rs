@@ -51,12 +51,13 @@ pub(crate) fn settle(model: &mut Model) -> Cmd {
 /// What the draft has changed in: the counts are out of date, so they are dropped, and new ones
 /// are worked out (at once if the episodes are held, else after reading them).
 pub(crate) fn after_edit(model: &mut Model) -> Cmd {
+    model.editor_seq += 1;
+    let seq = model.editor_seq;
     let Some(editor) = model.playlist_editor.as_mut() else {
         return render();
     };
     editor.counts = None;
-    editor.counts_seq += 1;
-    let seq = editor.counts_seq;
+    editor.counts_seq = seq;
     let mut graph = playlist_graph(model);
     let Some(editor) = model.playlist_editor.as_ref() else {
         return render();
@@ -102,8 +103,15 @@ pub(crate) fn on_episodes_read(model: &mut Model, seq: u32, result: StorageResul
         return Command::done();
     };
     let StorageResult::ResolverEpisodes(rows) = result else {
-        // The counts stay blank; the editor works without them.
-        return Command::done();
+        // The counts stay blank and the editor works without them, but a preview waiting for
+        // this read has nothing to show: it says so, and showing it again tries again.
+        if let Some(preview) = editor.preview.as_mut() {
+            preview.seq = seq;
+            preview.in_flight = None;
+            preview.status = OpenStatus::Failed;
+        }
+        editor.pending_shows = None;
+        return render();
     };
     let Some(shows) = editor.pending_shows.take() else {
         return Command::done();
@@ -151,6 +159,7 @@ fn compute(model: &mut Model) -> Cmd {
             editor.counts = None;
             if let Some(preview) = editor.preview.as_mut() {
                 preview.seq = seq;
+                preview.in_flight = None;
                 preview.status = OpenStatus::Failed;
             }
         }

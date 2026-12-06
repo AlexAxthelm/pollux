@@ -49,6 +49,10 @@ pub struct Model {
     // before the write has landed.
     pub playlist_view: Option<OpenPlaylist>,
     pub playlist_view_seq: u32,
+    /// Numbers the editor's requests for counts and preview rows across every editor that is
+    /// opened, so that an answer for an editor that was closed can never be taken for one of the
+    /// editor that is open now (`playlist_editor/counts.rs`).
+    pub editor_seq: u32,
     pub playlist_view_dirty: bool,
     // The playlist being created or edited, if the editor is open (`playlist_editor.rs`).
     pub playlist_editor: Option<PlaylistEditor>,

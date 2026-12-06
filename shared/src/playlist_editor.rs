@@ -8,9 +8,10 @@
 //! draft.
 //!
 //! **Built so far:** a blank playlist (named, with Deduplicate on at the top), opening a saved
-//! one, renaming, discarding, saving, and deleting a saved playlist. Not built: editing sources and
-//! rules, undo and redo, the preview, the settings, and the confirmation before a source makes a
-//! loop (ADR-0048).
+//! one, renaming, discarding, saving, and deleting a saved playlist; the sources (`choose_sources`
+//! and the rows below), the rules (`rules.rs`), the counts under each rule (`counts.rs`) and the
+//! preview (`preview.rs`). Not built: undo and redo, the settings, and the confirmation before a
+//! source makes a loop (ADR-0048).
 //!
 //! **Save** stores the playlist whole, and only when it has a name. When storage confirms, the
 //! saved list is updated, the editor closes, and what depends on playlists is counted again (the

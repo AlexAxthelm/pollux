@@ -74,6 +74,8 @@ pub(crate) fn set(model: &mut Model, index: usize, rule: PlaylistRule) -> Cmd {
         return Command::done();
     }
     *current = clean(rule);
+    // `counts_seq` is left as it is: an answer already on its way for the earlier values is used,
+    // and is right, because it resolves the draft as it is when it arrives.
     editor.counts = None;
     render()
 }

@@ -74,6 +74,22 @@ private func measureEditor(_ core: Core) async throws {
         core.update(.addPlaylistRule(kind: .sortByAge))
         core.update(.movePlaylistRule(index: 2, to: 0))
     }
+    // With the preview open every change also rebuilds the whole list (an id and a route for
+    // each place), so it costs more.
+    await timed("editor: show the preview (resolve the list)") {
+        core.update(.showPlaylistPreview)
+    }
+    await timed("editor: add a rule with the preview open") {
+        core.update(.addPlaylistRule(kind: .firstN))
+    }
+    await timed("editor: move a rule with the preview open") {
+        core.update(.movePlaylistRule(index: 3, to: 0))
+    }
+    await timed("editor: count after a value edit with the preview open") {
+        core.update(.setPlaylistRule(index: 0, rule: .firstN(count: 5000, polarity: .include)))
+        core.update(.resolvePlaylistDraft)
+    }
+    core.update(.hidePlaylistPreview)
 }
 
 struct PlaylistScaleTests {

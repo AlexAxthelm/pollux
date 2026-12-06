@@ -163,6 +163,10 @@ pub(crate) fn refresh_if_open(model: &mut Model) -> Cmd {
     model.playlist_view_seq += 1;
     if let Some(open) = model.playlist_view.as_mut() {
         open.seq = model.playlist_view_seq;
+        // The batch being read was asked for under the old number, so its answer will be
+        // dropped and can no longer clear this marker; left in place, it would block every later
+        // read if the new resolution then failed.
+        open.in_flight = None;
     }
     request_resolution(model)
 }

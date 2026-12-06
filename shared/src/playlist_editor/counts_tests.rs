@@ -273,3 +273,39 @@ fn a_pause_with_no_editor_open_does_nothing() {
     let mut model = Model::default();
     assert!(send(&mut model, Event::ResolvePlaylistDraft).is_empty());
 }
+
+#[test]
+fn an_answer_meant_for_an_editor_that_was_closed_is_not_taken_by_the_next_one() {
+    let mut model = Model::default();
+    // The first editor asks for show a and is discarded before the answer comes.
+    send(&mut model, Event::NewPlaylist);
+    choose(&mut model, &["a"]);
+    let first = model.playlist_editor.as_ref().map_or(0, |e| e.counts_seq);
+    send(&mut model, Event::DiscardPlaylistDraft);
+    // The second asks for show b.
+    send(&mut model, Event::NewPlaylist);
+    choose(&mut model, &["b"]);
+    let second = model.playlist_editor.as_ref().map_or(0, |e| e.counts_seq);
+    assert_ne!(first, second);
+
+    // The first one's answer arrives late, then the second's.
+    send(
+        &mut model,
+        Event::PlaylistEditorEpisodesRead {
+            seq: first,
+            result: Box::new(StorageResult::ResolverEpisodes(vec![row("a1", "a", 1)])),
+        },
+    );
+    assert_eq!(counts(&model).0, None);
+    send(
+        &mut model,
+        Event::PlaylistEditorEpisodesRead {
+            seq: second,
+            result: Box::new(StorageResult::ResolverEpisodes(vec![
+                row("b1", "b", 2),
+                row("b2", "b", 1),
+            ])),
+        },
+    );
+    assert_eq!(counts(&model).0, Some(2));
+}
