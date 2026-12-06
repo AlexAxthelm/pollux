@@ -95,4 +95,20 @@ struct PlaylistEditorWiringTests {
         let saved = try #require(try await stored(db).first)
         #expect(saved.sources.map(\.id) == [rows[1].entryId])
     }
+
+    @Test @MainActor func `a rule's values are set through the core and counted`() async throws {
+        let (core, _) = try makeCore()
+        try await waitFor { !core.view.library.loading }
+        core.update(.newPlaylist)
+        core.update(.addPlaylistRule(kind: .playbackStatus))
+        let statuses: [PlaylistStatus] = [.notPlayed, .inProgress]
+        core.update(.setPlaylistRule(index: 1, rule: .playbackStatus(statuses: statuses, polarity: .include)))
+        let rules = try #require(core.view.playlistEditor?.rules)
+        #expect(rules.map(\.summary) == [
+            "Remove duplicates",
+            "Include · playback status · not played, in progress",
+        ])
+        // No sources yet: nothing is counted as left, and the counts are known at once.
+        #expect(rules.map(\.count) == [0, 0])
+    }
 }

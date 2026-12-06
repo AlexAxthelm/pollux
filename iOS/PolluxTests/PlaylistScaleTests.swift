@@ -94,6 +94,29 @@ struct PlaylistScaleTests {
             try await Task.sleep(for: .seconds(2))
         }
         print("MEASURE page rows loaded after settling \(core.view.playlistDetail.rows.count)")
+        core.update(.closePlaylist)
+
+        // The editor's counts: a source change reads the episodes once, a rule change does not.
+        core.update(.newPlaylist)
+        try await timed("editor: choose All shows until the counts are there") {
+            core.update(.choosePlaylistSources(picker: .shows, chosen: [.allShows]))
+            try await waitFor { core.view.playlistEditor?.sourcesCount != nil }
+        }
+        #expect(core.view.playlistEditor?.sourcesCount == 100_000)
+        await timed("editor: add a rule (counts worked out in the update call)") {
+            core.update(.addPlaylistRule(kind: .playbackStatus))
+        }
+        #expect(core.view.playlistEditor?.rules.last?.count == 80000)
+        await timed("editor: change that rule's values") {
+            core.update(.setPlaylistRule(
+                index: 1,
+                rule: .playbackStatus(statuses: [.inProgress], polarity: .include),
+            ))
+        }
+        await timed("editor: add a sort and move it up") {
+            core.update(.addPlaylistRule(kind: .sortByAge))
+            core.update(.movePlaylistRule(index: 2, to: 0))
+        }
     }
 }
 
