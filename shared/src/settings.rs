@@ -430,8 +430,13 @@ fn level_mut<'a>(model: &'a mut Model, scope: &SettingsScope) -> &'a mut Setting
 /// Asks the shell to store one level's settings as they are now.
 fn save(model: &mut Model, scope: SettingsScope) -> Cmd {
     let json = level_mut(model, &scope).to_json();
-    Command::request_from_shell(StorageOperation::SaveSettings { scope, json })
-        .then_send(|r| Event::SettingsSaved(Box::new(r)))
+    let answered = scope.clone();
+    Command::request_from_shell(StorageOperation::SaveSettings { scope, json }).then_send(
+        move |result| Event::SettingsSaved {
+            scope: answered.clone(),
+            result: Box::new(result),
+        },
+    )
 }
 
 /// The saved settings arrived at launch. Nothing saved, a failed read or a document that
@@ -566,10 +571,46 @@ pub(crate) fn refresh_active(model: &mut Model) {
     }
 }
 
-/// The settings write resolved. A failure leaves the change in effect for this run but
-/// unsaved, so it is lost at the next launch; nothing tells the user yet.
-pub(crate) fn on_saved(_result: StorageResult) -> Cmd {
-    Command::done()
+/// What the user is told while a settings write has failed (US-0236). The change is in effect for
+/// this run, so it says what that means: it may be gone the next time the app opens.
+pub const COULDNT_SAVE: &str =
+    "A setting couldn't be saved. It works for now, but may revert the next time you open the app.";
+
+/// The settings write for `scope` resolved. A failure leaves the change in effect for this run but
+/// unsaved, and the user is told (`save_error`); a later write of the same level that works
+/// clears it, because a level is saved whole and so carries every change made to it since.
+pub(crate) fn on_saved(model: &mut Model, scope: &SettingsScope, result: &StorageResult) -> Cmd {
+    if matches!(result, StorageResult::Error(_)) {
+        if !model.settings_save_failed.contains(scope) {
+            model.settings_save_failed.push(scope.clone());
+        }
+    } else {
+        model.settings_save_failed.retain(|s| s != scope);
+    }
+    render()
+}
+
+/// The user asked to try again: every level whose write failed is written again, as it is now.
+/// Each answer clears or keeps its own notice.
+pub(crate) fn retry_failed_saves(model: &mut Model) -> Cmd {
+    let failed = model.settings_save_failed.clone();
+    let mut cmd = Command::done();
+    for scope in failed {
+        cmd = cmd.and(save(model, scope));
+    }
+    cmd
+}
+
+/// The notice for the shell, in words ready to show, while any settings write has failed.
+pub(crate) fn save_error(model: &Model) -> Option<String> {
+    (!model.settings_save_failed.is_empty()).then(|| COULDNT_SAVE.to_string())
+}
+
+/// A playlist was deleted: its settings document went with it, so a failed write of it is moot.
+pub(crate) fn forget_playlist(model: &mut Model, playlist_id: &str) {
+    model
+        .settings_save_failed
+        .retain(|s| !matches!(s, SettingsScope::Playlist(id) if id == playlist_id));
 }
 
 #[cfg(test)]
@@ -1005,12 +1046,17 @@ mod tests {
     }
 
     #[test]
-    fn the_settings_write_resolving_does_nothing_more() {
+    fn a_settings_write_that_works_changes_nothing_the_user_sees() {
         let mut model = Model::default();
-        for result in [StorageResult::Success, StorageResult::Error("full".into())] {
-            let effects = send(&mut model, Event::SettingsSaved(Box::new(result)));
-            assert!(effects.is_empty());
-        }
+        let effects = send(
+            &mut model,
+            Event::SettingsSaved {
+                scope: SettingsScope::Global,
+                result: Box::new(StorageResult::Success),
+            },
+        );
+        assert!(storage_ops(&effects).is_empty());
+        assert!(save_error(&model).is_none());
     }
 
     // -- The settings page --
@@ -1991,5 +2037,185 @@ mod tests {
             .effects()
             .count();
         assert!(crate::Pollux.view(&model).show_advanced);
+    }
+
+    // --- A settings write that fails (US-0236) ---
+
+    fn write_answered(scope: SettingsScope, result: StorageResult) -> Event {
+        Event::SettingsSaved {
+            scope,
+            result: Box::new(result),
+        }
+    }
+
+    fn failed() -> StorageResult {
+        StorageResult::Error("disk full".into())
+    }
+
+    fn ready_model() -> Model {
+        Model {
+            settings_loaded: true,
+            ..Model::default()
+        }
+    }
+
+    fn save_ops(effects: &[Effect]) -> Vec<(SettingsScope, String)> {
+        storage_ops(effects)
+            .into_iter()
+            .filter_map(|op| match op {
+                StorageOperation::SaveSettings { scope, json } => Some((scope, json)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_failed_write_tells_the_user_and_the_change_stays_in_effect() {
+        let mut model = ready_model();
+        send(
+            &mut model,
+            Event::SetGlobalSetting(SettingChange::SkipForwardSecs(Some(60))),
+        );
+        assert!(
+            save_error(&model).is_none(),
+            "nothing is wrong until it fails"
+        );
+
+        send(&mut model, write_answered(SettingsScope::Global, failed()));
+        assert_eq!(save_error(&model).as_deref(), Some(COULDNT_SAVE));
+        // The change is still what the app uses, and what the page shows.
+        assert_eq!(global_view(&model).skip_forward_secs.value, 60);
+        assert_eq!(resolve([&model.global_settings]).skip_forward_secs, 60);
+    }
+
+    #[test]
+    fn the_view_model_carries_the_notice() {
+        use crux_core::App;
+        let mut model = ready_model();
+        assert!(crate::Pollux.view(&model).settings_save_error.is_none());
+        send(&mut model, write_answered(SettingsScope::Global, failed()));
+        assert_eq!(
+            crate::Pollux.view(&model).settings_save_error.as_deref(),
+            Some(COULDNT_SAVE)
+        );
+    }
+
+    #[test]
+    fn a_later_write_of_the_same_level_that_works_clears_it_and_other_levels_are_left() {
+        let mut model = ready_model();
+        let show = SettingsScope::Subscription("s".into());
+        send(&mut model, write_answered(SettingsScope::Global, failed()));
+        send(&mut model, write_answered(show.clone(), failed()));
+        // Failing twice is one notice, not two.
+        send(&mut model, write_answered(show.clone(), failed()));
+        assert_eq!(model.settings_save_failed.len(), 2);
+
+        send(
+            &mut model,
+            write_answered(SettingsScope::Global, StorageResult::Success),
+        );
+        assert!(
+            save_error(&model).is_some(),
+            "the show's is still not saved"
+        );
+        send(&mut model, write_answered(show, StorageResult::Success));
+        assert!(save_error(&model).is_none());
+    }
+
+    #[test]
+    fn another_change_after_a_failure_saves_the_whole_level_again() {
+        let mut model = ready_model();
+        send(
+            &mut model,
+            Event::SetGlobalSetting(SettingChange::SkipForwardSecs(Some(60))),
+        );
+        send(&mut model, write_answered(SettingsScope::Global, failed()));
+        // The next change writes the level whole, so it carries the first one too.
+        let effects = send(
+            &mut model,
+            Event::SetGlobalSetting(SettingChange::SkipBackSecs(Some(10))),
+        );
+        let writes = save_ops(&effects);
+        assert_eq!(writes.len(), 1);
+        let json: serde_json::Value = serde_json::from_str(&writes[0].1).expect("valid JSON");
+        assert_eq!(
+            json,
+            serde_json::json!({ "skip_forward_secs": 60, "skip_back_secs": 10 })
+        );
+        send(
+            &mut model,
+            write_answered(SettingsScope::Global, StorageResult::Success),
+        );
+        assert!(save_error(&model).is_none());
+    }
+
+    #[test]
+    fn trying_again_writes_only_the_failed_levels_as_they_are_now() {
+        let mut model = ready_model();
+        let show = SettingsScope::Subscription("s".into());
+        send(
+            &mut model,
+            Event::SetGlobalSetting(SettingChange::SkipForwardSecs(Some(60))),
+        );
+        send(
+            &mut model,
+            Event::SetSubscriptionSetting {
+                subscription_id: "s".into(),
+                change: SettingChange::SkipBackSecs(Some(10)),
+            },
+        );
+        // Only the global write fails.
+        send(&mut model, write_answered(SettingsScope::Global, failed()));
+        send(&mut model, write_answered(show, StorageResult::Success));
+
+        let effects = send(&mut model, Event::RetrySettingsSave);
+        let writes = save_ops(&effects);
+        assert_eq!(
+            writes.len(),
+            1,
+            "the show's level was saved and is left alone"
+        );
+        assert_eq!(writes[0].0, SettingsScope::Global);
+        assert_eq!(writes[0].1, r#"{"skip_forward_secs":60}"#);
+        // The notice stays until the retry is answered, and clears when it works.
+        assert!(save_error(&model).is_some());
+        send(
+            &mut model,
+            write_answered(SettingsScope::Global, StorageResult::Success),
+        );
+        assert!(save_error(&model).is_none());
+        // With nothing failed, trying again writes nothing.
+        assert!(save_ops(&send(&mut model, Event::RetrySettingsSave)).is_empty());
+    }
+
+    #[test]
+    fn a_retry_that_fails_again_keeps_the_notice() {
+        let mut model = ready_model();
+        send(
+            &mut model,
+            Event::SetGlobalSetting(SettingChange::SkipForwardSecs(Some(60))),
+        );
+        send(&mut model, write_answered(SettingsScope::Global, failed()));
+        send(&mut model, Event::RetrySettingsSave);
+        send(&mut model, write_answered(SettingsScope::Global, failed()));
+        assert!(save_error(&model).is_some());
+        assert_eq!(model.settings_save_failed.len(), 1);
+    }
+
+    #[test]
+    fn a_playlist_that_is_deleted_takes_its_failed_write_with_it() {
+        let mut model = ready_model();
+        let playlist = SettingsScope::Playlist("p".into());
+        send(&mut model, write_answered(playlist, failed()));
+        assert!(save_error(&model).is_some());
+        forget_playlist(&mut model, "p");
+        assert!(save_error(&model).is_none());
+        // Another playlist's failure is not forgotten.
+        send(
+            &mut model,
+            write_answered(SettingsScope::Playlist("q".into()), failed()),
+        );
+        forget_playlist(&mut model, "p");
+        assert!(save_error(&model).is_some());
     }
 }

@@ -23,6 +23,10 @@ pub struct ViewModel {
     /// without its Advanced switch (the permanent opt-in, US-0176). A user preference, not a
     /// setting that cascades.
     pub show_advanced: bool,
+    /// Set while a settings write has failed and not since worked: words ready to show. The
+    /// change is in effect for now but may be gone at the next launch, and `RetrySettingsSave`
+    /// writes it again (US-0236).
+    pub settings_save_error: Option<String>,
 }
 
 /// The settings page for one level, one entry per setting. The global page and a subscription's

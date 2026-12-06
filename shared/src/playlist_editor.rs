@@ -359,6 +359,7 @@ pub(crate) fn on_deleted(model: &mut Model, playlist_id: &str, result: &StorageR
     model.playlists.retain(|p| p.id != playlist_id);
     // Storage removed the playlist's settings document in the same transaction.
     model.playlist_settings.remove(playlist_id);
+    settings::forget_playlist(model, playlist_id);
     for playlist in &mut model.playlists {
         playlist.sources.retain(|e| !used(e));
     }

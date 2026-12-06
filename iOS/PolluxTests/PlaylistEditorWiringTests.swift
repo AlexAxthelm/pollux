@@ -255,4 +255,24 @@ struct PlaylistEditorWiringTests {
         #expect(core.view.settings.nextEpisode.isSet == false)
         #expect(core.view.showAdvanced == false)
     }
+
+    @Test @MainActor func `a failed settings write is shown and trying again writes it for real`() async throws {
+        let (core, db) = try makeCore()
+        try await waitFor { !core.view.library.loading }
+        core.update(.setGlobalSetting(.skipForwardSecs(60)))
+        try await waitFor {
+            guard case let .allSettings(saved) = try await db.execute(.loadAllSettings) else { return false }
+            return saved.contains { $0.scope == .global }
+        }
+        #expect(core.view.settingsSaveError == nil)
+
+        // The storage layer says the write failed: the user is told and the change stays in effect.
+        core.update(.settingsSaved(scope: .global, result: .error("disk full")))
+        #expect(core.view.settingsSaveError != nil)
+        #expect(core.view.settings.skipForwardSecs.value == 60)
+
+        // Trying again writes the level through the real storage, and the notice clears.
+        core.update(.retrySettingsSave)
+        try await waitFor { core.view.settingsSaveError == nil }
+    }
 }

@@ -842,7 +842,8 @@ impl App for Pollux {
             } => settings::set(model, SettingsScope::Subscription(subscription_id), change),
             // Required resolution sink for the settings write. The change is already in
             // memory and in effect; see `settings::set` for what a failed write means.
-            Event::SettingsSaved(result) => settings::on_saved(*result),
+            Event::SettingsSaved { scope, result } => settings::on_saved(model, &scope, &result),
+            Event::RetrySettingsSave => settings::retry_failed_saves(model),
             // Required resolution sink for playback persistence writes. These are
             // best-effort (the next checkpoint retries), so there is nothing to do.
             Event::PlaybackPersisted(_) => playlist_view::on_write_confirmed(model),
@@ -891,6 +892,7 @@ impl App for Pollux {
             theme: theme_view(model.theme_id, model.theme_mode),
             settings: settings::global_view(model),
             show_advanced: settings::show_advanced(model),
+            settings_save_error: settings::save_error(model),
         }
     }
 }
@@ -1768,7 +1770,12 @@ pub enum Event {
         change: SettingChange,
     },
     /// Resolution sink for the settings write.
-    SettingsSaved(Box<StorageResult>),
+    SettingsSaved {
+        scope: SettingsScope,
+        result: Box<StorageResult>,
+    },
+    /// The listener asked to try again after a settings write failed (`ViewModel::settings_save_error`).
+    RetrySettingsSave,
     /// Resolution sink for best-effort playback writes (position, play-context clears).
     /// Position writes retry at the next checkpoint, so there is nothing to do.
     PlaybackPersisted(Box<StorageResult>),

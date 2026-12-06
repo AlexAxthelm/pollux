@@ -9,6 +9,16 @@ struct SettingsScreen: View {
     @Environment(\.themeColors) private var themeColors
 
     var body: some View {
+        VStack(spacing: 0) {
+            SettingsSaveNotice(core: core)
+            form
+        }
+        .background(themeColors.background)
+        .navigationTitle("Settings")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var form: some View {
         Form {
             PlaybackSettingsSection(
                 settings: core.view.settings,
@@ -20,9 +30,6 @@ struct SettingsScreen: View {
             advancedSection
         }
         .scrollContentBackground(.hidden)
-        .background(themeColors.background)
-        .navigationTitle("Settings")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

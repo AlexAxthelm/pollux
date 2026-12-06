@@ -21,6 +21,16 @@ struct SubscriptionSettingsScreen: View {
     }
 
     var body: some View {
+        VStack(spacing: 0) {
+            SettingsSaveNotice(core: core)
+            form
+        }
+        .background(themeColors.background)
+        .navigationTitle("Podcast settings")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var form: some View {
         Form {
             header
             if isSelected {
@@ -44,9 +54,6 @@ struct SubscriptionSettingsScreen: View {
             }
         }
         .scrollContentBackground(.hidden)
-        .background(themeColors.background)
-        .navigationTitle("Podcast settings")
-        .navigationBarTitleDisplayMode(.inline)
     }
 
     /// Shown instead of the settings while the core's selection is a different subscription,

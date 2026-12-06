@@ -111,6 +111,7 @@ struct ContentView: View {
     var body: some View {
         NavigationStack(path: $path) {
             VStack(spacing: 0) {
+                SettingsSaveNotice(core: core)
                 Group {
                     if core.view.library.loading {
                         ProgressView()

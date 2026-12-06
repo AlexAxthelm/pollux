@@ -151,6 +151,9 @@ pub struct Model {
     /// The settings a playlist has set, by playlist id. A playlist that has set nothing has no
     /// entry. Removed with the playlist.
     pub playlist_settings: HashMap<String, Settings>,
+    /// The levels whose settings write has failed and has not since worked (US-0236): the change
+    /// is in effect for this run but not saved. The user is told while this is not empty.
+    pub settings_save_failed: Vec<crate::settings::SettingsScope>,
     // True once the saved settings have really been answered (found, not found, or found but
     // unparseable), and false while the load is pending or the read failed. Saving is held
     // until then, so a failed read can't be overwritten by the next change (US-0235).

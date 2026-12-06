@@ -367,3 +367,53 @@ fn the_skip_and_rewind_settings_are_behind_the_advanced_switch_and_next_episode_
     assert!(editor.settings.resume_rewind_secs.advanced);
     assert!(!editor.settings.next_episode.advanced);
 }
+
+#[test]
+fn a_settings_write_that_fails_after_the_playlist_saved_tells_the_user() {
+    let mut model = with_saved_playlist();
+    send(
+        &mut model,
+        Event::SetPlaylistDraftSetting(SettingChange::SkipForwardSecs(Some(60))),
+    );
+    send(&mut model, Event::SavePlaylistDraft);
+    let writes = setting_writes(&saved_ok(&mut model));
+    assert_eq!(writes.len(), 1);
+    // The editor has closed; the playlist is saved but its settings document is not.
+    assert!(model.playlist_editor.is_none());
+    send(
+        &mut model,
+        Event::SettingsSaved {
+            scope: SettingsScope::Playlist("p".into()),
+            result: Box::new(StorageResult::Error("disk full".into())),
+        },
+    );
+    assert!(crate::settings::save_error(&model).is_some());
+    // The value is in effect, and trying again writes it.
+    assert_eq!(model.playlist_settings["p"].skip_forward_secs, Some(60));
+    let retry = setting_writes(&send(&mut model, Event::RetrySettingsSave));
+    assert_eq!(retry.len(), 1);
+    assert_eq!(retry[0].0, SettingsScope::Playlist("p".into()));
+}
+
+#[test]
+fn deleting_the_playlist_clears_a_failed_write_of_its_settings() {
+    let mut model = with_saved_playlist();
+    send(&mut model, Event::DiscardPlaylistDraft);
+    model.playlist_settings.insert("p".into(), from_the_top());
+    send(
+        &mut model,
+        Event::SettingsSaved {
+            scope: SettingsScope::Playlist("p".into()),
+            result: Box::new(StorageResult::Error("disk full".into())),
+        },
+    );
+    assert!(crate::settings::save_error(&model).is_some());
+    send(
+        &mut model,
+        Event::PlaylistDeleted {
+            playlist_id: "p".into(),
+            result: Box::new(StorageResult::Success),
+        },
+    );
+    assert!(crate::settings::save_error(&model).is_none());
+}
