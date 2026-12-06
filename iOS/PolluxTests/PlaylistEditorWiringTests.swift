@@ -275,4 +275,22 @@ struct PlaylistEditorWiringTests {
         core.update(.retrySettingsSave)
         try await waitFor { core.view.settingsSaveError == nil }
     }
+
+    @Test @MainActor func `the global episode order is saved and a reset puts it back`() async throws {
+        let (core, db) = try makeCore()
+        try await waitFor { !core.view.library.loading }
+        #expect(core.view.settings.episodeOrder.value == .pubDateDesc)
+        #expect(core.view.settings.episodeOrder.isSet == false)
+
+        core.update(.setGlobalSetting(.episodeOrder(.pubDateAsc)))
+        #expect(core.view.settings.episodeOrder.value == .pubDateAsc)
+        #expect(core.view.settings.episodeOrder.isSet == true)
+        try await waitFor {
+            guard case let .allSettings(saved) = try await db.execute(.loadAllSettings) else { return false }
+            return saved.contains { $0.scope == .global && $0.json.contains("oldest_first") }
+        }
+        core.update(.setGlobalSetting(.episodeOrder(nil)))
+        #expect(core.view.settings.episodeOrder.value == .pubDateDesc)
+        #expect(core.view.settings.episodeOrder.isSet == false)
+    }
 }

@@ -39,6 +39,9 @@ pub struct SettingsView {
     pub resume_rewind_secs: SettingValue,
     /// How a playlist moves on when an episode ends: a choice, not a number, so its own type.
     pub next_episode: NextEpisodeSettingView,
+    /// The order a show's episodes are listed and played in. Meaningful on the global page and a
+    /// show's; a playlist's page has no such setting and ignores it (ADR-0028).
+    pub episode_order: EpisodeOrderSettingView,
 }
 
 impl Default for SettingsView {
@@ -179,6 +182,16 @@ pub struct NextEpisodeSettingView {
     pub value: crate::settings::NextEpisode,
     /// What it would be if reset: what the level above gives.
     pub reset_value: crate::settings::NextEpisode,
+    pub is_set: bool,
+}
+
+/// The Episode order choice at one level, as `NextEpisodeSettingView` is for Next episode.
+#[derive(Facet, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EpisodeOrderSettingView {
+    /// Behind the Advanced switch, as for `SettingValue::advanced`.
+    pub advanced: bool,
+    pub value: EpisodeSortOrder,
+    pub reset_value: EpisodeSortOrder,
     pub is_set: bool,
 }
 

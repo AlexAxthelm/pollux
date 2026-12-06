@@ -507,10 +507,17 @@ impl App for Pollux {
                 render()
             }
             Event::SetEpisodeSort(order) => {
-                // The sort is applied in view(), so this only records the choice
-                // and re-renders — no storage round-trip needed.
-                model.episode_sort = order;
-                render()
+                // The order a show's episodes are listed in is the order its implicit playlist
+                // plays in, so it is the show's stored Episode order, not a view choice
+                // (ADR-0028). It is applied in view().
+                match model.selected_subscription.as_ref().map(|s| s.id.clone()) {
+                    Some(id) => settings::set(
+                        model,
+                        SettingsScope::Subscription(id),
+                        SettingChange::EpisodeOrder(Some(order)),
+                    ),
+                    None => Command::done(),
+                }
             }
             Event::DownloadEpisode(episode_id) => {
                 // A fresh user action supersedes any stale op-failure notice.
@@ -923,7 +930,12 @@ fn waits_for_settings(event: &Event) -> bool {
 /// returned the rows.
 fn build_subscription_detail(model: &Model) -> SubscriptionDetailView {
     let mut episodes: Vec<EpisodeSummary> = model.episodes.iter().map(episode_summary).collect();
-    sort_episodes(&mut episodes, model.episode_sort);
+    let order = model
+        .selected_subscription
+        .as_ref()
+        .map(|s| settings::episode_order_for(model, &s.id))
+        .unwrap_or_default();
+    sort_episodes(&mut episodes, order);
 
     // Overlay the in-flight download's live byte progress onto its row. Progress is
     // transient runtime state (not stored on the Episode), so it is injected here at
@@ -959,7 +971,7 @@ fn build_subscription_detail(model: &Model) -> SubscriptionDetailView {
         title,
         artwork_url,
         episodes,
-        sort_order: model.episode_sort,
+        sort_order: order,
         loading: model.detail_loading,
         error: model.detail_error.clone(),
         download_notice: model.download_notice.clone(),
@@ -2406,7 +2418,10 @@ mod tests {
             Event::SetEpisodeSort(EpisodeSortOrder::PubDateAsc),
             &mut model,
         );
-        assert_eq!(model.episode_sort, EpisodeSortOrder::PubDateAsc);
+        assert_eq!(
+            settings::episode_order_for(&model, "sub-id"),
+            EpisodeSortOrder::PubDateAsc
+        );
         assert_eq!(
             detail_titles(&app, &model),
             vec!["Alpha", "Charlie", "Bravo"]
@@ -2445,14 +2460,14 @@ mod tests {
             ],
         );
 
-        model.episode_sort = EpisodeSortOrder::PubDateDesc;
+        model.global_settings.episode_order = Some(EpisodeSortOrder::PubDateDesc);
         assert_eq!(
             detail_titles(&app, &model),
             vec!["Dated New", "Dated Old", "Undated"],
             "undated sorts last, newest first"
         );
 
-        model.episode_sort = EpisodeSortOrder::PubDateAsc;
+        model.global_settings.episode_order = Some(EpisodeSortOrder::PubDateAsc);
         assert_eq!(
             detail_titles(&app, &model),
             vec!["Dated Old", "Dated New", "Undated"],

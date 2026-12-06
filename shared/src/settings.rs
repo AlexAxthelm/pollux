@@ -23,11 +23,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::capabilities::storage::{StorageOperation, StorageResult};
 use crate::defaults::{RESUME_REWIND_SECS, SKIP_BACKWARD_SECS, SKIP_FORWARD_SECS};
-use crate::domain::{PlaybackRoute, RouteStep};
+use crate::domain::{EpisodeSortOrder, PlaybackRoute, RouteStep};
 use crate::effect::Effect;
 use crate::model::Model;
 use crate::playlists::find_playlist;
-use crate::view_model::{NextEpisodeSettingView, SettingValue, SettingsView};
+use crate::view_model::{
+    EpisodeOrderSettingView, NextEpisodeSettingView, SettingValue, SettingsView,
+};
 use crate::Event;
 
 type Cmd = Command<Effect, Event>;
@@ -60,17 +62,22 @@ pub struct Settings {
     /// Whether to show the advanced settings all the time (US-0176). A preference of the global
     /// level only: it is read from there and does not cascade (`show_advanced`).
     pub show_advanced: Option<bool>,
+    /// The order a show's episodes are listed and played in, as its implicit playlist (ADR-0028).
+    /// Applies to shows and the global default only: a user-made playlist's order comes from its
+    /// own rules.
+    pub episode_order: Option<EpisodeSortOrder>,
     /// Keys in the saved document that this build has no setting for, kept as read.
     pub(crate) unknown: serde_json::Map<String, serde_json::Value>,
 }
 
 /// The keys this build knows. Anything else in a document is kept in `Settings::unknown`.
-const KNOWN_KEYS: [&str; 5] = [
+const KNOWN_KEYS: [&str; 6] = [
     "skip_forward_secs",
     "skip_back_secs",
     "resume_rewind_secs",
     "next_episode",
     "show_advanced",
+    "episode_order",
 ];
 
 /// How playback moves on when a playlist episode ends (ADR-0049).
@@ -111,6 +118,24 @@ pub(crate) const SKIP_SECS_RANGE: RangeInclusive<u32> = 1..=3600;
 /// The seconds the rewind on resume accepts. 0 is valid, and means no rewind.
 pub(crate) const REWIND_SECS_RANGE: RangeInclusive<u32> = 0..=600;
 
+/// How an episode order is written in a saved document.
+fn order_key(order: EpisodeSortOrder) -> &'static str {
+    match order {
+        EpisodeSortOrder::PubDateDesc => "newest_first",
+        EpisodeSortOrder::PubDateAsc => "oldest_first",
+        EpisodeSortOrder::TitleAsc => "title_a_z",
+    }
+}
+
+fn order_from_key(key: &str) -> Option<EpisodeSortOrder> {
+    match key {
+        "newest_first" => Some(EpisodeSortOrder::PubDateDesc),
+        "oldest_first" => Some(EpisodeSortOrder::PubDateAsc),
+        "title_a_z" => Some(EpisodeSortOrder::TitleAsc),
+        _ => None,
+    }
+}
+
 /// The level a [`Settings`] belongs to: the global one, or one subscription's or playlist's.
 #[derive(Facet, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[repr(C)]
@@ -138,6 +163,7 @@ pub enum SettingChange {
     NextEpisode(Option<NextEpisode>),
     /// Show the advanced settings all the time (global only).
     ShowAdvanced(Option<bool>),
+    EpisodeOrder(Option<EpisodeSortOrder>),
 }
 
 impl SettingChange {
@@ -151,7 +177,7 @@ impl SettingChange {
                 v.is_none_or(|n| SKIP_SECS_RANGE.contains(&n))
             }
             Self::ResumeRewindSecs(v) => v.is_none_or(|n| REWIND_SECS_RANGE.contains(&n)),
-            Self::NextEpisode(_) | Self::ShowAdvanced(_) => true,
+            Self::NextEpisode(_) | Self::ShowAdvanced(_) | Self::EpisodeOrder(_) => true,
         }
     }
 }
@@ -175,6 +201,9 @@ impl Settings {
         }
         if let Some(show) = self.show_advanced {
             map.insert("show_advanced".to_string(), show.into());
+        }
+        if let Some(order) = self.episode_order {
+            map.insert("episode_order".to_string(), order_key(order).into());
         }
         serde_json::Value::Object(map).to_string()
     }
@@ -204,6 +233,10 @@ impl Settings {
             show_advanced: map
                 .get("show_advanced")
                 .and_then(serde_json::Value::as_bool),
+            episode_order: map
+                .get("episode_order")
+                .and_then(serde_json::Value::as_str)
+                .and_then(order_from_key),
             unknown: map
                 .iter()
                 .filter(|(key, _)| !KNOWN_KEYS.contains(&key.as_str()))
@@ -239,6 +272,7 @@ impl Settings {
             SettingChange::ResumeRewindSecs(v) => self.resume_rewind_secs = v,
             SettingChange::NextEpisode(v) => self.next_episode = v,
             SettingChange::ShowAdvanced(v) => self.show_advanced = v,
+            SettingChange::EpisodeOrder(v) => self.episode_order = v,
         }
     }
 }
@@ -253,6 +287,7 @@ pub struct ResolvedSettings {
     pub skip_back_secs: u32,
     pub resume_rewind_secs: u32,
     pub next_episode: NextEpisode,
+    pub episode_order: EpisodeSortOrder,
 }
 
 impl Default for ResolvedSettings {
@@ -262,6 +297,7 @@ impl Default for ResolvedSettings {
             skip_back_secs: SKIP_BACKWARD_SECS,
             resume_rewind_secs: RESUME_REWIND_SECS,
             next_episode: NextEpisode::default(),
+            episode_order: EpisodeSortOrder::default(),
         }
     }
 }
@@ -290,6 +326,11 @@ pub fn resolve<'a>(layers: impl IntoIterator<Item = &'a Settings> + Clone) -> Re
             .into_iter()
             .find_map(|s| s.next_episode)
             .unwrap_or(defaults.next_episode),
+        episode_order: layers
+            .clone()
+            .into_iter()
+            .find_map(|s| s.episode_order)
+            .unwrap_or(defaults.episode_order),
     }
 }
 
@@ -330,7 +371,26 @@ pub(crate) fn settings_view(
             reset_value: inherited.next_episode,
             is_set: level.next_episode.is_some(),
         },
+        episode_order: EpisodeOrderSettingView {
+            advanced: is_advanced(page, SettingKind::EpisodeOrder),
+            value: level.episode_order.unwrap_or(inherited.episode_order),
+            reset_value: inherited.episode_order,
+            is_set: level.episode_order.is_some(),
+        },
     }
+}
+
+/// The order a show's episodes are listed and played in: its own setting, else the global one,
+/// else newest first (ADR-0028).
+pub(crate) fn episode_order_for(model: &Model, subscription_id: &str) -> EpisodeSortOrder {
+    resolve(
+        model
+            .subscription_settings
+            .get(subscription_id)
+            .into_iter()
+            .chain([&model.global_settings]),
+    )
+    .episode_order
 }
 
 /// Whether the advanced settings are shown all the time: the listener's permanent opt-in, kept in
@@ -354,6 +414,7 @@ pub(crate) enum SettingKind {
     SkipBack,
     ResumeRewind,
     NextEpisode,
+    EpisodeOrder,
 }
 
 /// Whether a setting is behind the **Advanced** switch on the page for `page` (US-0233). It
@@ -2217,5 +2278,133 @@ mod tests {
         );
         forget_playlist(&mut model, "p");
         assert!(save_error(&model).is_some());
+    }
+
+    // --- Episode order (ADR-0028) ---
+
+    #[test]
+    fn episode_order_is_saved_by_name_and_a_bad_value_is_unset() {
+        for (order, key) in [
+            (EpisodeSortOrder::PubDateDesc, "newest_first"),
+            (EpisodeSortOrder::PubDateAsc, "oldest_first"),
+            (EpisodeSortOrder::TitleAsc, "title_a_z"),
+        ] {
+            let level = Settings {
+                episode_order: Some(order),
+                ..Settings::default()
+            };
+            let saved: serde_json::Value =
+                serde_json::from_str(&level.to_json()).expect("valid JSON");
+            assert_eq!(saved, serde_json::json!({ "episode_order": key }));
+            assert_eq!(parsed(&level.to_json()), level);
+        }
+        let level = parsed(r#"{"episode_order": "sideways", "skip_back_secs": 20}"#);
+        assert_eq!(level.episode_order, None);
+        assert_eq!(level.skip_back_secs, Some(20));
+        assert_eq!(parsed(r#"{"episode_order": 2}"#).episode_order, None);
+    }
+
+    #[test]
+    fn a_shows_order_beats_the_global_one_and_newest_first_is_the_default() {
+        let mut model = Model::default();
+        assert_eq!(
+            episode_order_for(&model, "a"),
+            EpisodeSortOrder::PubDateDesc
+        );
+        model.global_settings.episode_order = Some(EpisodeSortOrder::PubDateAsc);
+        assert_eq!(episode_order_for(&model, "a"), EpisodeSortOrder::PubDateAsc);
+        model.subscription_settings.insert(
+            "a".into(),
+            Settings {
+                episode_order: Some(EpisodeSortOrder::TitleAsc),
+                ..Settings::default()
+            },
+        );
+        assert_eq!(episode_order_for(&model, "a"), EpisodeSortOrder::TitleAsc);
+        // Another show follows the global value.
+        assert_eq!(episode_order_for(&model, "b"), EpisodeSortOrder::PubDateAsc);
+    }
+
+    #[test]
+    fn the_pages_show_the_order_in_effect_what_a_reset_gives_and_whether_it_is_set() {
+        let mut model = Model::default();
+        let global = global_view(&model).episode_order;
+        assert_eq!(global.value, EpisodeSortOrder::PubDateDesc);
+        assert_eq!(global.reset_value, EpisodeSortOrder::PubDateDesc);
+        assert!(!global.is_set && !global.advanced);
+
+        model.global_settings.episode_order = Some(EpisodeSortOrder::PubDateAsc);
+        let show = subscription_view(&model, "a").episode_order;
+        // A show that sets none follows the global value, and a reset goes back to it.
+        assert_eq!(show.value, EpisodeSortOrder::PubDateAsc);
+        assert_eq!(show.reset_value, EpisodeSortOrder::PubDateAsc);
+        assert!(!show.is_set);
+
+        let _ = set(
+            &mut model,
+            SettingsScope::Subscription("a".into()),
+            SettingChange::EpisodeOrder(Some(EpisodeSortOrder::TitleAsc)),
+        );
+        let show = subscription_view(&model, "a").episode_order;
+        assert_eq!(show.value, EpisodeSortOrder::TitleAsc);
+        assert_eq!(show.reset_value, EpisodeSortOrder::PubDateAsc);
+        assert!(show.is_set);
+    }
+
+    #[test]
+    fn the_show_pages_sort_is_the_shows_stored_order_and_each_show_has_its_own() {
+        use crate::domain::Subscription;
+        fn show(id: &str) -> Subscription {
+            Subscription {
+                id: id.into(),
+                feed_url: format!("https://example.com/{id}.rss"),
+                title: id.into(),
+                artwork_url: None,
+                description: None,
+                last_refreshed: None,
+                created_at: 0,
+                etag: None,
+                last_modified: None,
+                last_refresh_error: None,
+                retry_after_until: None,
+            }
+        }
+        let mut model = ready_model();
+        // Nothing open: the sort has nothing to apply to.
+        let effects = send(
+            &mut model,
+            Event::SetEpisodeSort(EpisodeSortOrder::TitleAsc),
+        );
+        assert!(save_ops(&effects).is_empty());
+
+        model.selected_subscription = Some(show("a"));
+        let effects = send(
+            &mut model,
+            Event::SetEpisodeSort(EpisodeSortOrder::PubDateAsc),
+        );
+        // It is saved with the show's settings, so it outlasts the screen.
+        assert_eq!(
+            save_ops(&effects),
+            vec![(
+                SettingsScope::Subscription("a".into()),
+                r#"{"episode_order":"oldest_first"}"#.to_string()
+            )]
+        );
+        assert_eq!(episode_order_for(&model, "a"), EpisodeSortOrder::PubDateAsc);
+        // Another show is not affected, and shows its own order when opened.
+        assert_eq!(
+            episode_order_for(&model, "b"),
+            EpisodeSortOrder::PubDateDesc
+        );
+        model.selected_subscription = Some(show("b"));
+        assert_eq!(
+            crate::Pollux.view(&model).subscription_detail.sort_order,
+            EpisodeSortOrder::PubDateDesc
+        );
+        model.selected_subscription = Some(show("a"));
+        assert_eq!(
+            crate::Pollux.view(&model).subscription_detail.sort_order,
+            EpisodeSortOrder::PubDateAsc
+        );
     }
 }

@@ -20,7 +20,7 @@ pub enum DownloadStatus {
     RemovedFromFeed,
 }
 
-#[derive(Facet, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
+#[derive(Facet, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[repr(C)]
 pub enum EpisodeSortOrder {
     /// Newest first. Episodes with no pub_date sort last.

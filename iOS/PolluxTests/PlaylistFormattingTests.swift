@@ -101,6 +101,9 @@ struct PlaylistFormattingTests {
                 nextEpisode: NextEpisodeSettingView(
                     advanced: false, value: .playNext, resetValue: .playNext, isSet: false,
                 ),
+                episodeOrder: EpisodeOrderSettingView(
+                    advanced: false, value: .pubDateDesc, resetValue: .pubDateDesc, isSet: false,
+                ),
             )
         }
         let plain = value(set: false, advanced: false)

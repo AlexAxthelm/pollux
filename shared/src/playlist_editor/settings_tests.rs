@@ -417,3 +417,22 @@ fn deleting_the_playlist_clears_a_failed_write_of_its_settings() {
     );
     assert!(crate::settings::save_error(&model).is_none());
 }
+
+#[test]
+fn a_playlist_has_no_episode_order_and_ignores_the_global_preferences() {
+    let mut model = with_saved_playlist();
+    send(
+        &mut model,
+        Event::SetPlaylistDraftSetting(SettingChange::EpisodeOrder(Some(
+            crate::domain::EpisodeSortOrder::TitleAsc,
+        ))),
+    );
+    send(
+        &mut model,
+        Event::SetPlaylistDraftSetting(SettingChange::ShowAdvanced(Some(true))),
+    );
+    assert!(!view(&model).dirty);
+    send(&mut model, Event::SavePlaylistDraft);
+    // Nothing changed, so the draft is not even saved as changed and no settings are written.
+    assert!(setting_writes(&saved_ok(&mut model)).is_empty());
+}

@@ -42,6 +42,7 @@ struct SubscriptionSettingsScreen: View {
                         core.update(.setSubscriptionSetting(subscriptionId: subscription.id, change: $0))
                     },
                 )
+                librarySection
             } else {
                 loading
             }
@@ -54,6 +55,25 @@ struct SubscriptionSettingsScreen: View {
             }
         }
         .scrollContentBackground(.hidden)
+    }
+
+    /// The order this podcast's episodes are listed and played in. It is the same setting the Sort
+    /// menu on the podcast's page changes, so what is listed is what plays (ADR-0028).
+    private var librarySection: some View {
+        Section {
+            EpisodeOrderRow(
+                setting: core.view.subscriptionDetail.settings.episodeOrder,
+                unsetLabel: "(inherited from library)",
+                onChange: {
+                    core.update(.setSubscriptionSetting(
+                        subscriptionId: subscription.id, change: .episodeOrder($0),
+                    ))
+                },
+            )
+        } header: {
+            Text("Library")
+        }
+        .listRowBackground(themeColors.secondaryBackground)
     }
 
     /// Shown instead of the settings while the core's selection is a different subscription,

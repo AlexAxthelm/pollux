@@ -176,9 +176,9 @@ struct SubscriptionDetailScreen: View {
     private var sortMenu: some View {
         Menu {
             Picker("Sort", selection: sortBinding) {
-                Text("Newest first").tag(EpisodeSortOrder.pubDateDesc)
-                Text("Oldest first").tag(EpisodeSortOrder.pubDateAsc)
-                Text("Title A–Z").tag(EpisodeSortOrder.titleAsc)
+                ForEach(EpisodeOrderRow.orders, id: \.self) { order in
+                    Text(EpisodeOrderRow.name(of: order)).tag(order)
+                }
             }
         } label: {
             Label("Sort", systemImage: "arrow.up.arrow.down")

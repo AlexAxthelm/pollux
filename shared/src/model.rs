@@ -1,9 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::capabilities::player::MediaSource;
-use crate::domain::{
-    Episode, EpisodeSortOrder, EpisodeSource, PlaybackRoute, Playlist, Subscription,
-};
+use crate::domain::{Episode, EpisodeSource, PlaybackRoute, Playlist, Subscription};
 use crate::library_stats::RowStats;
 use crate::playlist_advance::{Advance, AdvanceRetry};
 use crate::playlist_editor::PlaylistEditor;
@@ -68,7 +66,6 @@ pub struct Model {
     // above so opening a feed's episode list never clobbers the Library state.
     pub selected_subscription: Option<Subscription>,
     pub episodes: Vec<Episode>,
-    pub episode_sort: EpisodeSortOrder,
     pub detail_loading: bool,
     pub detail_error: Option<String>,
     // A non-blocking warning that the episode list on screen may be out of date: a

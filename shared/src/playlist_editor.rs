@@ -251,7 +251,14 @@ pub(crate) fn move_source(model: &mut Model, entry_id: &str, to: usize) -> Cmd {
 /// A value outside what the setting accepts is ignored, as at any level. Saved with the playlist,
 /// not before.
 pub(crate) fn set_setting(model: &mut Model, change: SettingChange) -> Cmd {
-    if !change.is_valid() {
+    // Episode order is a show's (and the global default's): a playlist's order comes from its
+    // own rules (ADR-0028), and the preferences of the global level are not a playlist's.
+    if !change.is_valid()
+        || matches!(
+            change,
+            SettingChange::EpisodeOrder(_) | SettingChange::ShowAdvanced(_)
+        )
+    {
         return Command::done();
     }
     let Some(editor) = draft_mut(model) else {

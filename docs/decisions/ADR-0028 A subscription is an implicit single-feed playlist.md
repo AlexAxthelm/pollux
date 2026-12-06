@@ -23,6 +23,6 @@ A feed subscription behaves as an implicit single-feed playlist. It responds to 
 
 - **Episode order is a stored per-show setting.** The visible sort is the playlist's order, not a display preference, so it is stored as the setting "Episode order" in the settings cascade ([[ADR-0044 An episode's settings come from the context it is played from]]): a global default of Newest first and a per-show override, saved and synced like the other settings. A change takes effect at the next advance. Title A–Z is allowed as an order to play in.
 - **It applies to shows only.** A user-made playlist does not have this setting: its order comes from the sorts in its own rules, and one control would conflict with the other.
-- *Not built yet:* today the Sort is a view choice kept on the open show page only (`episode_sort` on the core's model), not stored per show.
+- *As built:* the Sort is the stored Episode order setting (`episode_order`); the show page's Sort menu writes the show's value. *Not built yet:* advancing from a show by it.
 - This is already reflected in the code: `EpisodeSource` (`shared/src/domain/episode_source.rs`) has only the subscription variant today, and a `Playlist { id }` variant is added when playlists exist.
 - Playback started from a subscription's episode list activates that subscription; see [[ADR-0029 The active playlist is set by where playback started]].

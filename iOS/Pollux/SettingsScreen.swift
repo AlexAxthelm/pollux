@@ -27,6 +27,7 @@ struct SettingsScreen: View {
                 onChange: { core.update(.setGlobalSetting($0)) },
                 onNextEpisodeChange: { core.update(.setGlobalSetting(.nextEpisode($0))) },
             )
+            librarySection
             advancedSection
         }
         .scrollContentBackground(.hidden)
@@ -34,6 +35,23 @@ struct SettingsScreen: View {
 }
 
 extension SettingsScreen {
+    /// The library's own settings: the order a show's episodes are listed and played in, for every
+    /// show that does not set its own (ADR-0028).
+    private var librarySection: some View {
+        Section {
+            EpisodeOrderRow(
+                setting: core.view.settings.episodeOrder,
+                unsetLabel: "(default)",
+                onChange: { core.update(.setGlobalSetting(.episodeOrder($0))) },
+            )
+        } header: {
+            Text("Library")
+        } footer: {
+            Text("The order a podcast's episodes are listed and played in, unless it has its own.")
+        }
+        .listRowBackground(themeColors.secondaryBackground)
+    }
+
     /// The permanent opt-in to the advanced settings (US-0176): on, every page that has an
     /// Advanced switch shows what is behind it without the switch.
     private var advancedSection: some View {
