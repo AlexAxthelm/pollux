@@ -148,6 +148,9 @@ pub struct Model {
     // Each subscription's overridden settings, by subscription id. A subscription with no
     // entry has set nothing. Read through `crate::settings::resolve` with the global ones.
     pub subscription_settings: HashMap<String, Settings>,
+    /// The settings a playlist has set, by playlist id. A playlist that has set nothing has no
+    /// entry. Removed with the playlist.
+    pub playlist_settings: HashMap<String, Settings>,
     // True once the saved settings have really been answered (found, not found, or found but
     // unparseable), and false while the load is pending or the read failed. Saving is held
     // until then, so a failed read can't be overwritten by the next change (US-0235).

@@ -30,6 +30,19 @@ enum PlaylistFormatting {
         isOpenHere && (isActive || (isReady && total > 0))
     }
 
+    /// The name of a Next episode choice, as the picker and its reset show it.
+    static func nextEpisodeName(_ choice: NextEpisode) -> String {
+        switch choice {
+        case .playNext: "Play next"
+        case .fromTheTop: "From the top"
+        }
+    }
+
+    /// What the two choices do, under the picker.
+    static let nextEpisodeExplanation =
+        "Play next continues with the episode after the one that finished. "
+            + "From the top plays the first episode in the list that is not played yet."
+
     /// "1 episode", "42 episodes".
     static func episodeCountText(_ count: UInt32) -> String {
         count == 1 ? "1 episode" : "\(count) episodes"

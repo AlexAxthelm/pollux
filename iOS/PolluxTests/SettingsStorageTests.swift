@@ -84,13 +84,29 @@ struct SettingsStorageTests {
         try await db.execute(.saveSettings(scope: .global, json: "{}"))
         try await db.db.write { db in
             try db.execute(
-                sql: "INSERT INTO settings (scope_kind, scope_id, json) VALUES ('playlist', 'p', '{}')",
+                sql: "INSERT INTO settings (scope_kind, scope_id, json) VALUES ('episode', 'e', '{}')",
             )
         }
         #expect(try await loadedAll(db).map(\.scope) == [.global])
         let remaining = try await db.db.read { db in
-            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM settings WHERE scope_kind = 'playlist'")
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM settings WHERE scope_kind = 'episode'")
         }
         #expect(remaining == 1)
+    }
+
+    @Test func `a playlist's settings are a level of their own and go with the playlist`() async throws {
+        let db = try makeManager()
+        let json = #"{"next_episode":"from_the_top"}"#
+        _ = try await db.execute(.saveSettings(scope: .playlist("p"), json: json))
+        _ = try await db.execute(.saveSettings(scope: .playlist("q"), json: "{}"))
+        _ = try await db.execute(.saveSettings(scope: .global, json: #"{"skip_back_secs":20}"#))
+        #expect(try await loadedJSON(db, .playlist("p")) == json)
+
+        _ = try await db.execute(.savePlaylist(StoredPlaylist(id: "p", name: "P", sources: [], rules: [])))
+        _ = try await db.execute(.deletePlaylist(id: "p"))
+
+        #expect(try await loadedJSON(db, .playlist("p")) == nil)
+        #expect(try await loadedJSON(db, .playlist("q")) == "{}")
+        #expect(try await loadedJSON(db, .global) != nil)
     }
 }

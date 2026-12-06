@@ -22,8 +22,11 @@
 //! completed, and the player waits on it with "Couldn't load the playlist" until Play tries
 //! again (`player::wait_after_failed_advance`). That wait is not saved.
 //!
-//! Not built: "From the top", which chooses the successor differently (ADR-0049), and the
-//! queue that plays before the playlist resumes (ADR-0046).
+//! **"From the top"** (the playlist's `next_episode` setting, else the global one) chooses the
+//! successor differently: the first episode of the list that is not played, the finished one
+//! counting as played, and playback ends when every episode is played (ADR-0049).
+//!
+//! Not built: the queue that plays before the playlist resumes (ADR-0046).
 
 use crux_core::{render::render, Command};
 
@@ -34,6 +37,7 @@ use crate::model::Model;
 use crate::player;
 use crate::playlist_resolver::{required_shows, resolve_anchored, Anchor, Library};
 use crate::playlists::{all_playlists, find_playlist, library_order, playlist_graph};
+use crate::settings::{self, NextEpisode};
 use crate::Event;
 
 type Cmd = Command<Effect, Event>;
@@ -158,10 +162,30 @@ pub(crate) fn on_episodes_read(model: &mut Model, seq: u32, result: StorageResul
     let Ok(list) = resolve_anchored(&library, &advance.playlist_id, Some(&advance.anchor)) else {
         return fail(model, advance.playlist_id, advance.anchor);
     };
+    // "Next" is the one after the finished copy, or with "From the top" the first episode of
+    // the list that is not played. Either way the finished copy has to still be in the list:
+    // one that left it for a list change ends playback (ADR-0049). The setting is the active
+    // playlist's own, else the global one, and does not follow the route (ADR-0044).
+    let next_episode = settings::resolve(
+        model
+            .playlist_settings
+            .get(&advance.playlist_id)
+            .into_iter()
+            .chain([&model.global_settings]),
+    )
+    .next_episode;
+    let finished = advance.anchor.episode_id().to_string();
     let next = list
         .iter()
         .position(|o| advance.anchor.is_occurrence(o))
-        .and_then(|i| list.get(i + 1))
+        .and_then(|i| match next_episode {
+            NextEpisode::PlayNext => list.get(i + 1),
+            // The finished episode counts as played, every copy of it: it has not been marked
+            // yet, and picking it again would replay the first episode for ever.
+            NextEpisode::FromTheTop => list.iter().find(|o| {
+                o.episode.id != finished && o.episode.playback_status != PlaybackStatus::Played
+            }),
+        })
         .map(|o| (o.episode.id.clone(), o.playback_route()));
     let Some((episode_id, route)) = next else {
         // Nothing follows it, or its copy is no longer in the list: playback ends.

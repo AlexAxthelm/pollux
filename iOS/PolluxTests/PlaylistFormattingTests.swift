@@ -79,4 +79,10 @@ struct PlaylistFormattingTests {
         // Never from a page that is not this playlist's.
         #expect(!PlaylistFormatting.canPlay(isOpenHere: false, isActive: true, isReady: true, total: 3))
     }
+
+    @Test func `the next episode choices are named and explained`() {
+        #expect(PlaylistFormatting.nextEpisodeName(.playNext) == "Play next")
+        #expect(PlaylistFormatting.nextEpisodeName(.fromTheTop) == "From the top")
+        #expect(PlaylistFormatting.nextEpisodeExplanation.contains("not played"))
+    }
 }

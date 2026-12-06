@@ -131,6 +131,18 @@ pub struct PlaylistEditorView {
     /// The preview of the draft's list, while the shell is showing it. The same shape as an open
     /// playlist's page (`PlaylistDetailView`), without the play state.
     pub preview: Option<PlaylistDetailView>,
+    /// The playlist's own **Next episode** setting, as the draft has it.
+    pub next_episode: NextEpisodeSettingView,
+}
+
+/// One choice setting at one level, as its page shows it (as `SettingValue` is for a number).
+#[derive(Facet, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NextEpisodeSettingView {
+    /// What is in effect here: the value set, or the one it follows.
+    pub value: crate::settings::NextEpisode,
+    /// What it would be if reset: what the level above gives.
+    pub reset_value: crate::settings::NextEpisode,
+    pub is_set: bool,
 }
 
 /// One row of the editor's Rules section.

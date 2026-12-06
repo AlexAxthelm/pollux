@@ -750,6 +750,9 @@ impl App for Pollux {
             Event::MovePlaylistSource { entry_id, to } => {
                 playlist_editor::move_source(model, &entry_id, to as usize)
             }
+            Event::SetPlaylistDraftNextEpisode(value) => {
+                playlist_editor::set_next_episode(model, value)
+            }
             Event::AddPlaylistRule { kind } => playlist_editor::rules::add(model, kind),
             Event::RemovePlaylistRule { index } => {
                 playlist_editor::rules::remove(model, index as usize)
@@ -1619,6 +1622,9 @@ pub enum Event {
         entry_id: String,
         to: u32,
     },
+    /// The listener chose the playlist's Next episode setting in the editor; `None` resets it to
+    /// follow the global one. Saved with the playlist.
+    SetPlaylistDraftNextEpisode(Option<crate::settings::NextEpisode>),
     /// The listener added a rule of this kind at the bottom of the Rules section.
     AddPlaylistRule {
         kind: RuleKind,

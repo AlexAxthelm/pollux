@@ -50,12 +50,51 @@ pub struct Settings {
     pub skip_back_secs: Option<u32>,
     /// Seconds playback rewinds when it resumes, so the listener hears what they missed.
     pub resume_rewind_secs: Option<u32>,
+    /// How a playlist chooses the episode that follows the one that finished. Only the active
+    /// playlist's own value and the global one count: it does not follow the route of the playing
+    /// episode (ADR-0044).
+    pub next_episode: Option<NextEpisode>,
     /// Keys in the saved document that this build has no setting for, kept as read.
     pub(crate) unknown: serde_json::Map<String, serde_json::Value>,
 }
 
 /// The keys this build knows. Anything else in a document is kept in `Settings::unknown`.
-const KNOWN_KEYS: [&str; 3] = ["skip_forward_secs", "skip_back_secs", "resume_rewind_secs"];
+const KNOWN_KEYS: [&str; 4] = [
+    "skip_forward_secs",
+    "skip_back_secs",
+    "resume_rewind_secs",
+    "next_episode",
+];
+
+/// How playback moves on when a playlist episode ends (ADR-0049).
+#[derive(Facet, Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(C)]
+pub enum NextEpisode {
+    /// The episode that follows the finished one in the list as it is then.
+    #[default]
+    PlayNext,
+    /// The first episode of the list that is not played, the finished one counting as played; it
+    /// ends when every episode is played.
+    FromTheTop,
+}
+
+impl NextEpisode {
+    /// How the value is written in a saved document.
+    fn key(self) -> &'static str {
+        match self {
+            Self::PlayNext => "play_next",
+            Self::FromTheTop => "from_the_top",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "play_next" => Some(Self::PlayNext),
+            "from_the_top" => Some(Self::FromTheTop),
+            _ => None,
+        }
+    }
+}
 
 /// The seconds a skip setting accepts. A skip of 0 would do nothing, and a skip past an hour is
 /// not a skip, so a saved value outside this is treated as a bad value (unset) rather than
@@ -65,13 +104,13 @@ pub(crate) const SKIP_SECS_RANGE: RangeInclusive<u32> = 1..=3600;
 /// The seconds the rewind on resume accepts. 0 is valid, and means no rewind.
 pub(crate) const REWIND_SECS_RANGE: RangeInclusive<u32> = 0..=600;
 
-/// The level a [`Settings`] belongs to: the global one, or one subscription's. A playlist
-/// will add a variant carrying its id, as `EpisodeSource` does.
+/// The level a [`Settings`] belongs to: the global one, or one subscription's or playlist's.
 #[derive(Facet, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[repr(C)]
 pub enum SettingsScope {
     Global,
     Subscription(String),
+    Playlist(String),
 }
 
 /// One level's saved settings JSON, as the shell stores and returns it (ADR-0045).
@@ -89,6 +128,7 @@ pub enum SettingChange {
     SkipForwardSecs(Option<u32>),
     SkipBackSecs(Option<u32>),
     ResumeRewindSecs(Option<u32>),
+    NextEpisode(Option<NextEpisode>),
 }
 
 impl SettingChange {
@@ -102,6 +142,7 @@ impl SettingChange {
                 v.is_none_or(|n| SKIP_SECS_RANGE.contains(&n))
             }
             Self::ResumeRewindSecs(v) => v.is_none_or(|n| REWIND_SECS_RANGE.contains(&n)),
+            Self::NextEpisode(_) => true,
         }
     }
 }
@@ -119,6 +160,9 @@ impl Settings {
             if let Some(value) = value {
                 map.insert(key.to_string(), value.into());
             }
+        }
+        if let Some(next) = self.next_episode {
+            map.insert("next_episode".to_string(), next.key().into());
         }
         serde_json::Value::Object(map).to_string()
     }
@@ -141,6 +185,10 @@ impl Settings {
             skip_forward_secs: secs("skip_forward_secs", &SKIP_SECS_RANGE),
             skip_back_secs: secs("skip_back_secs", &SKIP_SECS_RANGE),
             resume_rewind_secs: secs("resume_rewind_secs", &REWIND_SECS_RANGE),
+            next_episode: map
+                .get("next_episode")
+                .and_then(serde_json::Value::as_str)
+                .and_then(NextEpisode::from_key),
             unknown: map
                 .iter()
                 .filter(|(key, _)| !KNOWN_KEYS.contains(&key.as_str()))
@@ -154,6 +202,7 @@ impl Settings {
             SettingChange::SkipForwardSecs(v) => self.skip_forward_secs = v,
             SettingChange::SkipBackSecs(v) => self.skip_back_secs = v,
             SettingChange::ResumeRewindSecs(v) => self.resume_rewind_secs = v,
+            SettingChange::NextEpisode(v) => self.next_episode = v,
         }
     }
 }
@@ -167,6 +216,7 @@ pub struct ResolvedSettings {
     pub skip_forward_secs: u32,
     pub skip_back_secs: u32,
     pub resume_rewind_secs: u32,
+    pub next_episode: NextEpisode,
 }
 
 impl Default for ResolvedSettings {
@@ -175,6 +225,7 @@ impl Default for ResolvedSettings {
             skip_forward_secs: SKIP_FORWARD_SECS,
             skip_back_secs: SKIP_BACKWARD_SECS,
             resume_rewind_secs: RESUME_REWIND_SECS,
+            next_episode: NextEpisode::default(),
         }
     }
 }
@@ -198,6 +249,11 @@ pub fn resolve<'a>(layers: impl IntoIterator<Item = &'a Settings> + Clone) -> Re
         skip_forward_secs: first(|s| s.skip_forward_secs, defaults.skip_forward_secs),
         skip_back_secs: first(|s| s.skip_back_secs, defaults.skip_back_secs),
         resume_rewind_secs: first(|s| s.resume_rewind_secs, defaults.resume_rewind_secs),
+        next_episode: layers
+            .clone()
+            .into_iter()
+            .find_map(|s| s.next_episode)
+            .unwrap_or(defaults.next_episode),
     }
 }
 
@@ -262,6 +318,7 @@ fn level_mut<'a>(model: &'a mut Model, scope: &SettingsScope) -> &'a mut Setting
         SettingsScope::Subscription(id) => {
             model.subscription_settings.entry(id.clone()).or_default()
         }
+        SettingsScope::Playlist(id) => model.playlist_settings.entry(id.clone()).or_default(),
     }
 }
 
@@ -1378,5 +1435,88 @@ mod tests {
         assert_eq!(model.global_settings.skip_forward_secs, None);
         assert_eq!(model.global_settings.skip_back_secs, Some(3600));
         assert_eq!(model.global_settings.resume_rewind_secs, Some(600));
+    }
+
+    // --- Next episode, the playlist level's one setting so far ---
+
+    #[test]
+    fn next_episode_is_saved_by_name_and_read_back() {
+        let mut level = Settings::default();
+        level.apply(SettingChange::NextEpisode(Some(NextEpisode::FromTheTop)));
+        let saved: serde_json::Value =
+            serde_json::from_str(&level.to_json()).expect("to_json writes valid JSON");
+        assert_eq!(saved, serde_json::json!({ "next_episode": "from_the_top" }));
+        assert_eq!(parsed(&level.to_json()), level);
+
+        level.apply(SettingChange::NextEpisode(Some(NextEpisode::PlayNext)));
+        assert_eq!(
+            parsed(&level.to_json()).next_episode,
+            Some(NextEpisode::PlayNext)
+        );
+        // Reset removes the key.
+        level.apply(SettingChange::NextEpisode(None));
+        assert_eq!(level.to_json(), "{}");
+    }
+
+    #[test]
+    fn a_bad_next_episode_is_unset_and_the_other_keys_are_kept() {
+        let level = parsed(r#"{"next_episode": "sideways", "skip_back_secs": 20}"#);
+        assert_eq!(level.next_episode, None);
+        assert_eq!(level.skip_back_secs, Some(20));
+        assert_eq!(parsed(r#"{"next_episode": 3}"#).next_episode, None);
+    }
+
+    #[test]
+    fn the_playlist_value_wins_over_the_global_one_and_play_next_is_the_default() {
+        let from_the_top = Settings {
+            next_episode: Some(NextEpisode::FromTheTop),
+            ..Settings::default()
+        };
+        let play_next = Settings {
+            next_episode: Some(NextEpisode::PlayNext),
+            ..Settings::default()
+        };
+        let none = Settings::default();
+        assert_eq!(resolve([&none]).next_episode, NextEpisode::PlayNext);
+        assert_eq!(
+            resolve([&none, &from_the_top]).next_episode,
+            NextEpisode::FromTheTop
+        );
+        assert_eq!(
+            resolve([&play_next, &from_the_top]).next_episode,
+            NextEpisode::PlayNext
+        );
+        assert_eq!(
+            resolve([&from_the_top, &play_next]).next_episode,
+            NextEpisode::FromTheTop
+        );
+    }
+
+    #[test]
+    fn a_playlists_setting_is_a_document_of_its_own_level() {
+        let mut model = Model::default();
+        let _ = set(
+            &mut model,
+            SettingsScope::Playlist("p".into()),
+            SettingChange::NextEpisode(Some(NextEpisode::FromTheTop)),
+        );
+        assert_eq!(
+            model.playlist_settings["p"].next_episode,
+            Some(NextEpisode::FromTheTop)
+        );
+        assert!(model.global_settings.next_episode.is_none());
+        // Saved documents at launch fill the level back in.
+        let mut fresh = Model::default();
+        let _ = on_loaded(
+            &mut fresh,
+            StorageResult::AllSettings(vec![SavedSettings {
+                scope: SettingsScope::Playlist("p".into()),
+                json: r#"{"next_episode":"from_the_top"}"#.into(),
+            }]),
+        );
+        assert_eq!(
+            fresh.playlist_settings["p"].next_episode,
+            Some(NextEpisode::FromTheTop)
+        );
     }
 }

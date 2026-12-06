@@ -10,8 +10,9 @@
 //! **Built so far:** a blank playlist (named, with Deduplicate on at the top), opening a saved
 //! one, renaming, discarding, saving, and deleting a saved playlist; the sources (`choose_sources`
 //! and the rows below), the rules (`rules.rs`), the counts under each rule (`counts.rs`) and the
-//! preview (`preview.rs`). Not built: undo and redo, the settings, and the confirmation before a
-//! source makes a loop (ADR-0048).
+//! preview (`preview.rs`), and the playlist's **Next episode** setting (saved with the playlist, as its
+//! own settings document). Not built: undo and redo, the other playlist settings, and the
+//! confirmation before a source makes a loop (ADR-0048).
 //!
 //! **Save** stores the playlist whole, and only when it has a name. When storage confirms, the
 //! saved list is updated, the editor closes, and what depends on playlists is counted again (the
@@ -26,7 +27,10 @@ use crate::domain::{Playlist, PlaylistRule, PlaylistSource, PlaylistSourceEntry,
 use crate::effect::Effect;
 use crate::model::Model;
 use crate::playlists::{PlaylistNotice, PlaylistNoticeKind};
-use crate::view_model::{EditorSourceKind, EditorSourceView, PlaylistEditorView};
+use crate::settings::{self, NextEpisode, SettingChange, SettingsScope};
+use crate::view_model::{
+    EditorSourceKind, EditorSourceView, NextEpisodeSettingView, PlaylistEditorView,
+};
 use crate::Event;
 
 type Cmd = Command<Effect, Event>;
@@ -60,6 +64,12 @@ pub struct PlaylistEditor {
     pub pending_shows: Option<crate::playlist_resolver::RequiredShows>,
     /// The preview of the draft's list, while the shell is showing it (`preview.rs`).
     pub preview: Option<crate::playlist_view::OpenPlaylist>,
+    /// The playlist's own **Next episode** setting as the draft has it: `None` follows the global
+    /// one. It is saved after the playlist is, as the playlist's settings document, and only when
+    /// it has changed (`on_saved`).
+    pub next_episode: Option<NextEpisode>,
+    /// What the setting was when the editor opened.
+    pub saved_next_episode: Option<NextEpisode>,
 }
 
 impl PlaylistEditor {
@@ -69,7 +79,7 @@ impl PlaylistEditor {
 
     /// A new playlist is always unsaved work; a saved one is when it differs from what is saved.
     fn is_dirty(&self) -> bool {
-        self.saved.as_ref() != Some(&self.draft)
+        self.saved.as_ref() != Some(&self.draft) || self.next_episode != self.saved_next_episode
     }
 }
 
@@ -93,6 +103,8 @@ pub(crate) fn new_blank(model: &mut Model) -> Cmd {
         held: None,
         pending_shows: None,
         preview: None,
+        next_episode: None,
+        saved_next_episode: None,
     });
     counts::after_edit(model)
 }
@@ -112,6 +124,10 @@ pub(crate) fn edit(model: &mut Model, playlist_id: &str) -> Cmd {
     else {
         return Command::done();
     };
+    let next_episode = model
+        .playlist_settings
+        .get(playlist_id)
+        .and_then(|s| s.next_episode);
     model.playlist_editor = Some(PlaylistEditor {
         draft: playlist.clone(),
         saved: Some(playlist),
@@ -121,6 +137,8 @@ pub(crate) fn edit(model: &mut Model, playlist_id: &str) -> Cmd {
         held: None,
         pending_shows: None,
         preview: None,
+        next_episode,
+        saved_next_episode: next_episode,
     });
     counts::after_edit(model)
 }
@@ -205,6 +223,16 @@ pub(crate) fn move_source(model: &mut Model, entry_id: &str, to: usize) -> Cmd {
     counts::after_edit(model)
 }
 
+/// Sets the draft's **Next episode** setting, or with `None` returns it to following the global
+/// one. Saved with the playlist, not before.
+pub(crate) fn set_next_episode(model: &mut Model, value: Option<NextEpisode>) -> Cmd {
+    let Some(editor) = draft_mut(model) else {
+        return Command::done();
+    };
+    editor.next_episode = value;
+    render()
+}
+
 /// Closes the editor and drops the draft. Refused while a save is out.
 pub(crate) fn discard(model: &mut Model) -> Cmd {
     if is_saving(model) {
@@ -253,14 +281,27 @@ pub(crate) fn on_saved(model: &mut Model, result: &StorageResult) -> Cmd {
         return render();
     }
     let saved = editor.draft.clone();
+    // The setting is written once the playlist is: a playlist that did not save leaves no
+    // document of settings behind, and one that has not changed writes nothing.
+    let setting = (editor.next_episode != editor.saved_next_episode)
+        .then_some((saved.id.clone(), editor.next_episode));
     model.playlist_editor = None;
     match model.playlists.iter_mut().find(|p| p.id == saved.id) {
         Some(existing) => *existing = saved,
         None => model.playlists.push(saved),
     }
+    let settings = match setting {
+        Some((id, value)) => settings::set(
+            model,
+            SettingsScope::Playlist(id),
+            SettingChange::NextEpisode(value),
+        ),
+        None => Command::done(),
+    };
     // What the playlists hold has changed: the library's numbers, and the page if one is open.
     crate::library_stats::on_shown(model)
         .and(crate::playlist_view::refresh_if_open(model))
+        .and(settings)
         .and(render())
 }
 
@@ -295,6 +336,8 @@ pub(crate) fn on_deleted(model: &mut Model, playlist_id: &str, result: &StorageR
     }
     let used = |entry: &PlaylistSourceEntry| matches!(&entry.source, PlaylistSource::Playlist { id } if id == playlist_id);
     model.playlists.retain(|p| p.id != playlist_id);
+    // Storage removed the playlist's settings document in the same transaction.
+    model.playlist_settings.remove(playlist_id);
     for playlist in &mut model.playlists {
         playlist.sources.retain(|e| !used(e));
     }
@@ -355,6 +398,15 @@ pub(crate) fn view(model: &Model) -> Option<PlaylistEditorView> {
         sources_count: editor.counts.as_ref().map(|c| to_u32(c.from_sources)),
         rules: rules::views(&editor.draft.rules, editor.counts.as_ref()),
         preview: preview::view(model),
+        next_episode: {
+            // A reset gives what the global setting says, so that is what an unset value shows.
+            let follows = settings::resolve([&model.global_settings]).next_episode;
+            NextEpisodeSettingView {
+                value: editor.next_episode.unwrap_or(follows),
+                reset_value: follows,
+                is_set: editor.next_episode.is_some(),
+            }
+        },
     })
 }
 
@@ -411,5 +463,7 @@ mod counts_tests;
 mod preview_tests;
 #[cfg(test)]
 mod rules_tests;
+#[cfg(test)]
+mod settings_tests;
 #[cfg(test)]
 mod tests;

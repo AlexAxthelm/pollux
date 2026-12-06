@@ -114,4 +114,27 @@ struct PlaylistEditorWiringTests {
         // No sources yet: nothing is counted as left, and the counts are known at once.
         #expect(rules.map(\.count) == [0, 0])
     }
+
+    @Test @MainActor func `a playlist's next episode setting is saved with it, in its own document`() async throws {
+        let (core, db) = try makeCore()
+        try await waitFor { !core.view.library.loading }
+        core.update(.newPlaylist)
+        core.update(.renamePlaylistDraft("Top"))
+        core.update(.setPlaylistDraftNextEpisode(.fromTheTop))
+        #expect(core.view.playlistEditor?.nextEpisode.isSet == true)
+        core.update(.savePlaylistDraft)
+        try await waitFor { core.view.playlistEditor == nil }
+        let id = try #require(try await stored(db).first?.id)
+
+        // The setting follows the playlist into storage, as the playlist's own document.
+        try await waitFor {
+            guard case let .allSettings(saved) = try await db.execute(.loadAllSettings) else { return false }
+            return saved.contains { $0.scope == .playlist(id) && $0.json.contains("from_the_top") }
+        }
+
+        // Opening it again shows the value, and clean.
+        core.update(.editPlaylist(playlistId: id))
+        #expect(core.view.playlistEditor?.nextEpisode.value == .fromTheTop)
+        #expect(core.view.playlistEditor?.dirty == false)
+    }
 }

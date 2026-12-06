@@ -188,6 +188,11 @@ pub struct Anchor {
 }
 
 impl Anchor {
+    /// The episode the anchor holds.
+    pub fn episode_id(&self) -> &str {
+        &self.episode_id
+    }
+
     /// An anchor for `episode_id` reached by `route`. A queue step at the head is left out:
     /// the anchor is the occurrence in the playlist, not the passage through the queue
     /// (ADR-0054).

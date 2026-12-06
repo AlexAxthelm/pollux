@@ -4,9 +4,9 @@ import SwiftUI
 /// The playlist editor (`playlists-editor`), shown as a sheet while the core holds a draft.
 ///
 /// The draft lives in the core: this screen sends what the listener does and shows what the core
-/// says (`PlaylistEditorView`). It edits the name, the sources and the rules; the preview is pushed from its last row
-/// later slices. The sheet is shown for as long as the core has a draft, so it closes by itself
-/// when a save lands.
+/// says (`PlaylistEditorView`). It edits the name, the sources, the rules and the settings, and
+/// the preview is pushed from its last row. The sheet is shown for as long as the core has a draft,
+/// so it closes by itself when a save lands.
 struct PlaylistEditorScreen: View {
     @ObservedObject var core: Core
     @Environment(\.themeColors) private var themeColors
@@ -41,6 +41,7 @@ struct PlaylistEditorScreen: View {
                 if let editor {
                     PlaylistSourcesSection(core: core, editor: editor, picker: $picker)
                     PlaylistRulesSection(core: core, editor: editor, editing: $editingRule)
+                    PlaylistSettingsSection(core: core, editor: editor)
                     PlaylistPreviewLink(editor: editor) { showingPreview = true }
                 }
                 if let error = editor?.error {

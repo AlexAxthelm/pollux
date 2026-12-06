@@ -1404,3 +1404,131 @@ fn a_second_play_during_a_retry_changes_nothing() {
     );
     assert!(model.advance.as_ref().is_some_and(|a| a.autoplay));
 }
+
+// --- "From the top" (the playlist's next-episode setting) ---
+
+use crate::settings::{NextEpisode, Settings};
+
+fn from_the_top() -> Settings {
+    Settings {
+        next_episode: Some(NextEpisode::FromTheTop),
+        ..Settings::default()
+    }
+}
+
+fn play_next() -> Settings {
+    Settings {
+        next_episode: Some(NextEpisode::PlayNext),
+        ..Settings::default()
+    }
+}
+
+/// a3 (newest, first in the list), a2 and a1, with a2 playing; `statuses` are those of a3, a2
+/// and a1 as storage has them when the list is read.
+fn finishing_a2(model: &mut Model, statuses: [PlaybackStatus; 3]) -> Vec<Effect> {
+    playing(model, "p", "a2", "a", &three());
+    ended(model);
+    let mut rows = three();
+    for (row, status) in rows.iter_mut().rev().zip(statuses) {
+        row.playback_status = status;
+    }
+    read(model, rows)
+}
+
+#[test]
+fn play_next_is_the_default_and_takes_what_follows() {
+    let mut model = plain();
+    let effects = finishing_a2(
+        &mut model,
+        [
+            PlaybackStatus::Unplayed,
+            PlaybackStatus::Unplayed,
+            PlaybackStatus::Unplayed,
+        ],
+    );
+    // The list is [a3, a2, a1]: a1 follows a2.
+    assert_eq!(requests_episode(&effects).as_deref(), Some("a1"));
+}
+
+#[test]
+fn from_the_top_takes_the_first_episode_not_played_and_counts_the_finished_one_as_played() {
+    let mut model = plain();
+    model.playlist_settings.insert("p".into(), from_the_top());
+    let effects = finishing_a2(
+        &mut model,
+        [
+            PlaybackStatus::Unplayed,
+            PlaybackStatus::Unplayed,
+            PlaybackStatus::Unplayed,
+        ],
+    );
+    // a3 is first in the list and not played; a2 (finished) is skipped though not marked yet.
+    assert_eq!(requests_episode(&effects).as_deref(), Some("a3"));
+    fetched(&mut model, full("a3", "a"));
+    assert_eq!(active_id(&model), Some("a3"));
+}
+
+#[test]
+fn from_the_top_skips_what_is_played_and_ends_when_every_episode_is() {
+    let mut model = plain();
+    model.playlist_settings.insert("p".into(), from_the_top());
+    // a3 is played, so the first not played is a1.
+    let effects = finishing_a2(
+        &mut model,
+        [
+            PlaybackStatus::Played,
+            PlaybackStatus::Unplayed,
+            PlaybackStatus::Unplayed,
+        ],
+    );
+    assert_eq!(requests_episode(&effects).as_deref(), Some("a1"));
+
+    let mut all_played = plain();
+    all_played
+        .playlist_settings
+        .insert("p".into(), from_the_top());
+    let effects = finishing_a2(
+        &mut all_played,
+        [
+            PlaybackStatus::Played,
+            PlaybackStatus::Unplayed,
+            PlaybackStatus::Played,
+        ],
+    );
+    assert!(requests_episode(&effects).is_none());
+    assert!(all_played.active_playback.is_none(), "playback ends");
+}
+
+#[test]
+fn from_the_top_still_ends_when_the_finished_episode_has_left_the_list() {
+    let mut model = plain();
+    model.playlist_settings.insert("p".into(), from_the_top());
+    playing(&mut model, "p", "a2", "a", &three());
+    ended(&mut model);
+    // a2 is no longer in the list (say its source was removed): nothing is picked, however many
+    // episodes are not played.
+    let effects = read(&mut model, vec![row("a1", "a", 10), row("a3", "a", 30)]);
+    assert!(requests_episode(&effects).is_none());
+    assert!(model.active_playback.is_none());
+}
+
+#[test]
+fn the_playlists_own_value_wins_over_the_global_one() {
+    let unplayed = [
+        PlaybackStatus::Unplayed,
+        PlaybackStatus::Unplayed,
+        PlaybackStatus::Unplayed,
+    ];
+    // Global from the top, nothing set on the playlist: from the top.
+    let mut model = plain();
+    model.global_settings = from_the_top();
+    let effects = finishing_a2(&mut model, unplayed.clone());
+    assert_eq!(requests_episode(&effects).as_deref(), Some("a3"));
+
+    // The playlist says play next: that wins.
+    let mut model = plain();
+    model.global_settings = from_the_top();
+    model.playlist_settings.insert("p".into(), play_next());
+    let effects = finishing_a2(&mut model, unplayed);
+    assert_eq!(requests_episode(&effects).as_deref(), Some("a1"));
+}
