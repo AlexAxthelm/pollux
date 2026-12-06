@@ -37,6 +37,7 @@ impl Default for SettingsView {
         crate::settings::settings_view(
             &crate::settings::Settings::default(),
             &crate::settings::ResolvedSettings::default(),
+            crate::settings::PageLevel::Global,
         )
     }
 }
@@ -55,6 +56,10 @@ pub struct SettingValue {
     /// when `value == reset_value`: it was chosen on purpose, and it stays if the default
     /// changes (settings-cascade).
     pub is_set: bool,
+    /// This setting is behind the **Advanced** switch on the page it is shown on: the shell shows
+    /// it only while the switch is on. Which settings are advanced depends on what is being edited
+    /// (a playlist, a show, the library), so the core says, not the shell (US-0233).
+    pub advanced: bool,
 }
 
 /// The active episode's transport state, present whenever the mini-player should show
@@ -160,6 +165,8 @@ pub struct LoopPromptView {
 /// One choice setting at one level, as its page shows it (as `SettingValue` is for a number).
 #[derive(Facet, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NextEpisodeSettingView {
+    /// Behind the Advanced switch, as for `SettingValue::advanced`.
+    pub advanced: bool,
     /// What is in effect here: the value set, or the one it follows.
     pub value: crate::settings::NextEpisode,
     /// What it would be if reset: what the level above gives.

@@ -283,22 +283,75 @@ pub fn resolve<'a>(layers: impl IntoIterator<Item = &'a Settings> + Clone) -> Re
 /// setting, `value` is what is in effect there, and `reset_value` is what it would be if
 /// reset: what the level above gives (`inherited`), which for the global level is the app
 /// default.
-pub(crate) fn settings_view(level: &Settings, inherited: &ResolvedSettings) -> SettingsView {
-    let value = |set: Option<u32>, reset_value: u32| SettingValue {
+pub(crate) fn settings_view(
+    level: &Settings,
+    inherited: &ResolvedSettings,
+    page: PageLevel,
+) -> SettingsView {
+    let value = |kind: SettingKind, set: Option<u32>, reset_value: u32| SettingValue {
         value: set.unwrap_or(reset_value),
         reset_value,
         is_set: set.is_some(),
+        advanced: is_advanced(page, kind),
     };
     SettingsView {
-        skip_forward_secs: value(level.skip_forward_secs, inherited.skip_forward_secs),
-        skip_back_secs: value(level.skip_back_secs, inherited.skip_back_secs),
-        resume_rewind_secs: value(level.resume_rewind_secs, inherited.resume_rewind_secs),
+        skip_forward_secs: value(
+            SettingKind::SkipForward,
+            level.skip_forward_secs,
+            inherited.skip_forward_secs,
+        ),
+        skip_back_secs: value(
+            SettingKind::SkipBack,
+            level.skip_back_secs,
+            inherited.skip_back_secs,
+        ),
+        resume_rewind_secs: value(
+            SettingKind::ResumeRewind,
+            level.resume_rewind_secs,
+            inherited.resume_rewind_secs,
+        ),
     }
+}
+
+/// The settings pages there are, by the level each edits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PageLevel {
+    Global,
+    Subscription,
+    Playlist,
+}
+
+/// The settings a page can show, as the Advanced declaration names them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SettingKind {
+    SkipForward,
+    SkipBack,
+    ResumeRewind,
+    NextEpisode,
+}
+
+/// Whether a setting is behind the **Advanced** switch on the page for `page` (US-0233). It
+/// depends on what is being edited: the skip and rewind settings are the everyday playback
+/// settings on the global page and a show's, where they are shown, but on a playlist they are the
+/// less common override (a playlist's episodes otherwise follow their own show), so they sit
+/// behind the switch there. Next episode belongs to the playlist and is always shown.
+pub(crate) fn is_advanced(page: PageLevel, setting: SettingKind) -> bool {
+    matches!(
+        (page, setting),
+        (
+            PageLevel::Playlist,
+            SettingKind::SkipForward | SettingKind::SkipBack | SettingKind::ResumeRewind
+        )
+    )
 }
 
 /// The global settings page: a reset gives the app default.
 pub(crate) fn global_view(model: &Model) -> SettingsView {
-    settings_view(&model.global_settings, &ResolvedSettings::default())
+    settings_view(
+        &model.global_settings,
+        &ResolvedSettings::default(),
+        PageLevel::Global,
+    )
 }
 
 /// One subscription's settings page: a reset gives the global value, so that is what an unset
@@ -309,7 +362,11 @@ pub(crate) fn subscription_view(model: &Model, subscription_id: &str) -> Setting
         .subscription_settings
         .get(subscription_id)
         .unwrap_or(&none);
-    settings_view(level, &resolve([&model.global_settings]))
+    settings_view(
+        level,
+        &resolve([&model.global_settings]),
+        PageLevel::Subscription,
+    )
 }
 
 /// Asks the shell for every saved settings document, at launch; the answer is
@@ -934,7 +991,11 @@ mod tests {
 
     #[test]
     fn nothing_set_shows_every_setting_at_its_app_default() {
-        let view = settings_view(&Settings::default(), &ResolvedSettings::default());
+        let view = settings_view(
+            &Settings::default(),
+            &ResolvedSettings::default(),
+            PageLevel::Global,
+        );
         let defaults = ResolvedSettings::default();
         for (shown, default) in [
             (view.skip_forward_secs, defaults.skip_forward_secs),
@@ -946,7 +1007,8 @@ mod tests {
                 SettingValue {
                     value: default,
                     reset_value: default,
-                    is_set: false
+                    is_set: false,
+                    advanced: false
                 }
             );
         }
@@ -954,13 +1016,18 @@ mod tests {
 
     #[test]
     fn a_set_value_shows_as_set_and_remembers_what_a_reset_would_give() {
-        let view = settings_view(&skip_forward(60), &ResolvedSettings::default());
+        let view = settings_view(
+            &skip_forward(60),
+            &ResolvedSettings::default(),
+            PageLevel::Global,
+        );
         assert_eq!(
             view.skip_forward_secs,
             SettingValue {
                 value: 60,
                 reset_value: ResolvedSettings::default().skip_forward_secs,
-                is_set: true
+                is_set: true,
+                advanced: false
             }
         );
         assert!(!view.skip_back_secs.is_set);
@@ -969,7 +1036,11 @@ mod tests {
     #[test]
     fn a_value_set_to_the_default_still_counts_as_set() {
         let default = ResolvedSettings::default().skip_forward_secs;
-        let view = settings_view(&skip_forward(default), &ResolvedSettings::default());
+        let view = settings_view(
+            &skip_forward(default),
+            &ResolvedSettings::default(),
+            PageLevel::Global,
+        );
         assert!(view.skip_forward_secs.is_set);
     }
 
@@ -1148,7 +1219,8 @@ mod tests {
             SettingValue {
                 value: 45,
                 reset_value: 45,
-                is_set: false
+                is_set: false,
+                advanced: false
             }
         );
         // Not set anywhere: the app default.
@@ -1169,7 +1241,8 @@ mod tests {
             SettingValue {
                 value: 60,
                 reset_value: 45,
-                is_set: true
+                is_set: true,
+                advanced: false
             }
         );
         // Another subscription is unaffected.
@@ -1243,7 +1316,8 @@ mod tests {
             SettingValue {
                 value: 5,
                 reset_value: 5,
-                is_set: false
+                is_set: false,
+                advanced: false
             }
         );
     }
@@ -1744,5 +1818,48 @@ mod tests {
         // Before the playlists are read nothing is known to be gone.
         model.playlists_loaded = false;
         assert!(route_intact(&model, &route));
+    }
+
+    // --- The Advanced switch (US-0233) ---
+
+    #[test]
+    fn which_settings_are_advanced_depends_on_the_level_being_edited() {
+        use SettingKind::{NextEpisode, ResumeRewind, SkipBack, SkipForward};
+        // On a playlist the skip and rewind overrides are behind the switch; Next episode is not.
+        for kind in [SkipForward, SkipBack, ResumeRewind] {
+            assert!(is_advanced(PageLevel::Playlist, kind));
+            // They are the everyday settings on the global page and a show's.
+            assert!(!is_advanced(PageLevel::Global, kind));
+            assert!(!is_advanced(PageLevel::Subscription, kind));
+        }
+        for page in [
+            PageLevel::Global,
+            PageLevel::Subscription,
+            PageLevel::Playlist,
+        ] {
+            assert!(!is_advanced(page, NextEpisode));
+        }
+    }
+
+    #[test]
+    fn the_pages_carry_the_declaration_for_the_shell_to_follow() {
+        let mut model = Model::default();
+        let global = global_view(&model);
+        let show = subscription_view(&model, "s");
+        for view in [&global, &show] {
+            assert!(!view.skip_forward_secs.advanced);
+            assert!(!view.skip_back_secs.advanced);
+            assert!(!view.resume_rewind_secs.advanced);
+        }
+        assert!(!SettingsView::default().skip_forward_secs.advanced);
+        // A setting being set does not change where it is: it is still advanced on a playlist.
+        model.playlist_settings.insert("p".into(), skip_forward(60));
+        let level = model.playlist_settings["p"].clone();
+        let playlist = settings_view(
+            &level,
+            &resolve([&model.global_settings]),
+            PageLevel::Playlist,
+        );
+        assert!(playlist.skip_forward_secs.advanced && playlist.skip_forward_secs.is_set);
     }
 }

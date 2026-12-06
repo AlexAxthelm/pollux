@@ -30,6 +30,23 @@ enum PlaylistFormatting {
         isOpenHere && (isActive || (isReady && total > 0))
     }
 
+    /// Whether a page has settings behind its **Advanced** switch, so the switch is offered
+    /// at all ("when there are any"). Which settings are advanced is the core's to say, and
+    /// depends on what is being edited (US-0233).
+    static func hasAdvanced(_ settings: SettingsView) -> Bool {
+        advanced(in: settings).isEmpty == false
+    }
+
+    /// Whether the Advanced switch starts on: when an advanced setting is already set, so that
+    /// something the user customised is never hidden from them.
+    static func startsWithAdvanced(_ settings: SettingsView) -> Bool {
+        advanced(in: settings).contains { $0.isSet }
+    }
+
+    private static func advanced(in settings: SettingsView) -> [SettingValue] {
+        [settings.skipForwardSecs, settings.skipBackSecs, settings.resumeRewindSecs].filter(\.advanced)
+    }
+
     /// The name of a Next episode choice, as the picker and its reset show it.
     static func nextEpisodeName(_ choice: NextEpisode) -> String {
         switch choice {

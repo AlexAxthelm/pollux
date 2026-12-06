@@ -62,20 +62,33 @@ struct PlaybackSettingsRows: View {
     let settings: SettingsView
     let unsetLabel: String
     let resetTitle: String?
+    /// Whether the settings behind the page's Advanced switch are shown. A setting is advanced or
+    /// not as the core says for the page being edited, so a page where none is passes nothing.
+    var showAdvanced = true
     let onChange: (SettingChange) -> Void
 
     var body: some View {
-        skipRow("Skip forward", settings.skipForwardSecs, SettingChange.skipForwardSecs)
-        skipRow("Skip back", settings.skipBackSecs, SettingChange.skipBackSecs)
-        SettingRow(
-            title: "Rewind on resume",
-            setting: settings.resumeRewindSecs,
-            presets: SettingsPresets.rewind,
-            zeroLabel: "Off",
-            unsetLabel: unsetLabel,
-            resetTitle: resetTitle,
-            onChange: { onChange(.resumeRewindSecs($0)) },
-        )
+        if shown(settings.skipForwardSecs) {
+            skipRow("Skip forward", settings.skipForwardSecs, SettingChange.skipForwardSecs)
+        }
+        if shown(settings.skipBackSecs) {
+            skipRow("Skip back", settings.skipBackSecs, SettingChange.skipBackSecs)
+        }
+        if shown(settings.resumeRewindSecs) {
+            SettingRow(
+                title: "Rewind on resume",
+                setting: settings.resumeRewindSecs,
+                presets: SettingsPresets.rewind,
+                zeroLabel: "Off",
+                unsetLabel: unsetLabel,
+                resetTitle: resetTitle,
+                onChange: { onChange(.resumeRewindSecs($0)) },
+            )
+        }
+    }
+
+    private func shown(_ setting: SettingValue) -> Bool {
+        showAdvanced || !setting.advanced
     }
 
     private func skipRow(

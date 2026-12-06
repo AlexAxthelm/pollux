@@ -85,4 +85,27 @@ struct PlaylistFormattingTests {
         #expect(PlaylistFormatting.nextEpisodeName(.fromTheTop) == "From the top")
         #expect(PlaylistFormatting.nextEpisodeExplanation.contains("not played"))
     }
+
+    @Test func `the advanced switch is offered when the page has advanced settings and starts on for a set one`() {
+        func value(set: Bool, advanced: Bool) -> SettingValue {
+            SettingValue(value: 30, resetValue: 30, isSet: set, advanced: advanced)
+        }
+        func page(forward: SettingValue, back: SettingValue, rewind: SettingValue) -> SettingsView {
+            SettingsView(skipForwardSecs: forward, skipBackSecs: back, resumeRewindSecs: rewind)
+        }
+        let plain = value(set: false, advanced: false)
+        // A page where nothing is advanced has no switch.
+        #expect(!PlaylistFormatting.hasAdvanced(page(forward: plain, back: plain, rewind: plain)))
+        // One where the playback settings are: the switch is there, and starts off.
+        let hidden = value(set: false, advanced: true)
+        let behind = page(forward: hidden, back: hidden, rewind: hidden)
+        #expect(PlaylistFormatting.hasAdvanced(behind))
+        #expect(!PlaylistFormatting.startsWithAdvanced(behind))
+        // With one of them set it starts on, so the customised value is not hidden.
+        let customised = page(forward: value(set: true, advanced: true), back: hidden, rewind: hidden)
+        #expect(PlaylistFormatting.startsWithAdvanced(customised))
+        // A set setting that is not advanced does not turn it on.
+        let shown = page(forward: value(set: true, advanced: false), back: hidden, rewind: hidden)
+        #expect(!PlaylistFormatting.startsWithAdvanced(shown))
+    }
 }

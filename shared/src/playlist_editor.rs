@@ -429,10 +429,15 @@ pub(crate) fn view(model: &Model) -> Option<PlaylistEditorView> {
         settings: settings::settings_view(
             &editor.settings,
             &settings::resolve([&model.global_settings]),
+            settings::PageLevel::Playlist,
         ),
         next_episode: {
             let follows = settings::resolve([&model.global_settings]).next_episode;
             NextEpisodeSettingView {
+                advanced: settings::is_advanced(
+                    settings::PageLevel::Playlist,
+                    settings::SettingKind::NextEpisode,
+                ),
                 value: editor.settings.next_episode.unwrap_or(follows),
                 reset_value: follows,
                 is_set: editor.settings.next_episode.is_some(),

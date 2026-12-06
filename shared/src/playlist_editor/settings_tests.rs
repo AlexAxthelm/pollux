@@ -354,3 +354,13 @@ fn only_the_settings_that_changed_are_sent_and_the_rest_are_kept() {
     let saved: serde_json::Value = serde_json::from_str(&writes[0].1).expect("valid JSON");
     assert_eq!(saved, serde_json::json!({ "skip_forward_secs": 60 }));
 }
+
+#[test]
+fn the_skip_and_rewind_settings_are_behind_the_advanced_switch_and_next_episode_is_not() {
+    let model = with_saved_playlist();
+    let editor = view(&model);
+    assert!(editor.settings.skip_forward_secs.advanced);
+    assert!(editor.settings.skip_back_secs.advanced);
+    assert!(editor.settings.resume_rewind_secs.advanced);
+    assert!(!editor.next_episode.advanced);
+}
