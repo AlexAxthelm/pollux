@@ -71,11 +71,14 @@ Settings for power-users. Should be hidden by default, but can be shown
 ## As built
 
 The global Settings screen is reached from the gear in the library toolbar. Of the sections
-above, only three **Playback** settings exist so far:
+above, only some **Playback** settings and the **Advanced** opt-in exist so far:
 
 - **Skip forward** (10, 15, 30, 45, 60 or 90 s; default 30 s)
 - **Skip back** (same choices; default 15 s)
 - **Rewind on resume** (Off, 3, 5 or 10 s; default 3 s)
+- **Next episode** (Play next or From the top; default Play next): how a playlist moves on when an episode ends, used when the playlist sets none of its own ([[playlists-playback]]). Its row also has the sentence on what the two do, an unset value reads "(default)", and a reset gives Play next.
+- **Show advanced settings** (an **Advanced** section; off by default): the permanent opt-in of [[US-0176 Advanced settings always available]]. On, every page that has an **Advanced** switch shows what is behind it and drops the switch (today the playlist editor's). It is a preference of the global level, saved in the global settings document (`show_advanced`) and read from there only, and `ViewModel::show_advanced` carries it. Turning it off puts the setting back to unset.
+  Checked in the simulator: the global page shows Next episode with "(default)" and the Advanced section; choosing From the top shows "Reset to Play next", and turning on Show advanced settings makes a new playlist's editor show the skip and rewind rows with no Advanced switch and Next episode inherit From the top.
 
 Each row is a picker. A setting the user hasn't set reads "(default)"; one they have set shows
 a "Reset to 30 s" button instead. Choosing the default's own number is still a choice, so it
@@ -110,10 +113,10 @@ the screen only offers the presets.
   - the other sections (next-episode behavior, library, downloads and storage, refresh interval,
     gestures, notifications, appearance, advanced) and the **Advanced** filter
     ([[US-0233 Advanced settings depend on what is being edited]]);
-  - episode settings pages, a playlist's settings page outside the editor, and the global control for **Next episode** (a playlist's skip, rewind and next-episode values are set in its editor, saved and used; see [[settings-cascade]], "Settings along the route");
+  - episode settings pages, and a playlist's settings page outside the editor (a playlist's skip, rewind and next-episode values are set in its editor, saved and used; see [[settings-cascade]], "Settings along the route"); a **Next episode** control on a subscription's page;
   - a list of subscriptions and playlists on the global page (see Subscription and playlist
     settings above); a subscription's page is reached only from its own page for now;
-  - the **Advanced** switch outside a playlist's editor: it is built there, where the three playback settings sit behind it (the core declares per level which settings are advanced, `settings::is_advanced`); on the global page and a subscription's none is advanced yet, and the permanent "always show advanced" ([[US-0176 Advanced settings always available]]) is not built;
+  - the **Advanced** switch outside a playlist's editor: it is built there, where the three playback settings sit behind it (the core declares per level which settings are advanced, `settings::is_advanced`); on the global page and a subscription's none is advanced yet, the permanent opt-in is built (see Show advanced settings above);
   - the subscription settings that aren't playback (refresh interval, download rules);
   - dropping a subscription's settings in the core when unsubscribe is built
     ([[subscription-unsubscribe]]);

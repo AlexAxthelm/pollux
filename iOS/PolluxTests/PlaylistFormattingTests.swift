@@ -1,7 +1,6 @@
 import App
-import Testing
-
 @testable import Pollux
+import Testing
 
 private func stats(
     count: UInt32 = 0, total: UInt64 = 0, ready: UInt32 = 0, readySecs: UInt64 = 0,
@@ -13,7 +12,8 @@ private func summary(
     stats: PlaylistStats? = nil, failed: Bool = false, readable: Bool = true,
 ) -> PlaylistSummary {
     PlaylistSummary(
-        id: "p", name: "Mix", system: false, stats: stats, statsFailed: failed, readable: readable)
+        id: "p", name: "Mix", system: false, stats: stats, statsFailed: failed, readable: readable,
+    )
 }
 
 struct PlaylistFormattingTests {
@@ -31,7 +31,8 @@ struct PlaylistFormattingTests {
 
     @Test func `what is downloaded is added as ready playtime`() {
         let line = PlaylistFormatting.summaryLine(
-            stats(count: 42, total: 66600, ready: 12, readySecs: 18600))
+            stats(count: 42, total: 66600, ready: 12, readySecs: 18600),
+        )
         #expect(line == "42 episodes · 18h 30m · 5h 10m ready")
     }
 
@@ -49,7 +50,8 @@ struct PlaylistFormattingTests {
 
     @Test func `the placeholder is as wide as a real line so a row does not change size`() {
         let real = PlaylistFormatting.summaryLine(
-            stats(count: 142, total: 666_000, ready: 12, readySecs: 18600))
+            stats(count: 142, total: 666_000, ready: 12, readySecs: 18600),
+        )
         // The placeholder is at least as long as a realistic line, never shorter.
         #expect(PlaylistFormatting.placeholderLine.count >= real.count)
     }
@@ -58,13 +60,16 @@ struct PlaylistFormattingTests {
         #expect(PlaylistFormatting.accessibilityValue(for: summary()) == "Counting episodes")
         #expect(
             PlaylistFormatting.accessibilityValue(for: summary(stats: stats(count: 2, total: 600)))
-                == "2 episodes · 10m")
+                == "2 episodes · 10m",
+        )
         #expect(
             PlaylistFormatting.accessibilityValue(for: summary(failed: true))
-                == "Couldn't count the episodes")
+                == "Couldn't count the episodes",
+        )
         #expect(
             PlaylistFormatting.accessibilityValue(for: summary(readable: false))
-                == "Needs a newer version of Pollux")
+                == "Needs a newer version of Pollux",
+        )
     }
 
     @Test func `the play control is on for a playlist that is playing even when its list is empty`() {
@@ -91,7 +96,12 @@ struct PlaylistFormattingTests {
             SettingValue(value: 30, resetValue: 30, isSet: set, advanced: advanced)
         }
         func page(forward: SettingValue, back: SettingValue, rewind: SettingValue) -> SettingsView {
-            SettingsView(skipForwardSecs: forward, skipBackSecs: back, resumeRewindSecs: rewind)
+            SettingsView(
+                skipForwardSecs: forward, skipBackSecs: back, resumeRewindSecs: rewind,
+                nextEpisode: NextEpisodeSettingView(
+                    advanced: false, value: .playNext, resetValue: .playNext, isSet: false,
+                ),
+            )
         }
         let plain = value(set: false, advanced: false)
         // A page where nothing is advanced has no switch.

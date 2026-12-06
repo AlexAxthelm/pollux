@@ -28,9 +28,7 @@ use crate::effect::Effect;
 use crate::model::Model;
 use crate::playlists::{PlaylistNotice, PlaylistNoticeKind};
 use crate::settings::{self, SettingChange, Settings, SettingsScope};
-use crate::view_model::{
-    EditorSourceKind, EditorSourceView, NextEpisodeSettingView, PlaylistEditorView,
-};
+use crate::view_model::{EditorSourceKind, EditorSourceView, PlaylistEditorView};
 use crate::Event;
 
 type Cmd = Command<Effect, Event>;
@@ -431,18 +429,6 @@ pub(crate) fn view(model: &Model) -> Option<PlaylistEditorView> {
             &settings::resolve([&model.global_settings]),
             settings::PageLevel::Playlist,
         ),
-        next_episode: {
-            let follows = settings::resolve([&model.global_settings]).next_episode;
-            NextEpisodeSettingView {
-                advanced: settings::is_advanced(
-                    settings::PageLevel::Playlist,
-                    settings::SettingKind::NextEpisode,
-                ),
-                value: editor.settings.next_episode.unwrap_or(follows),
-                reset_value: follows,
-                is_set: editor.settings.next_episode.is_some(),
-            }
-        },
     })
 }
 

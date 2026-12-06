@@ -15,12 +15,34 @@ struct SettingsScreen: View {
                 footer: "These apply to every podcast unless it has its own setting.",
                 unsetLabel: "(default)",
                 onChange: { core.update(.setGlobalSetting($0)) },
+                onNextEpisodeChange: { core.update(.setGlobalSetting(.nextEpisode($0))) },
             )
+            advancedSection
         }
         .scrollContentBackground(.hidden)
         .background(themeColors.background)
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+extension SettingsScreen {
+    /// The permanent opt-in to the advanced settings (US-0176): on, every page that has an
+    /// Advanced switch shows what is behind it without the switch.
+    private var advancedSection: some View {
+        Section {
+            Toggle("Show advanced settings", isOn: Binding(
+                get: { core.view.showAdvanced },
+                // Off is the default, so turning it off puts it back rather than setting "off".
+                set: { core.update(.setGlobalSetting(.showAdvanced($0 ? true : nil))) },
+            ))
+            .foregroundStyle(themeColors.text)
+        } header: {
+            Text("Advanced")
+        } footer: {
+            Text("Show the advanced settings on every page, without its Advanced switch.")
+        }
+        .listRowBackground(themeColors.secondaryBackground)
     }
 }
 
@@ -35,6 +57,8 @@ struct PlaybackSettingsSection: View {
     /// where it follows the app default, and what it follows on a subscription's page.
     let unsetLabel: String
     let onChange: (SettingChange) -> Void
+    /// The Next episode choice, on a page that has one (the global page); `nil` leaves it out.
+    var onNextEpisodeChange: ((NextEpisode?) -> Void)?
 
     var body: some View {
         Section {
@@ -44,6 +68,13 @@ struct PlaybackSettingsSection: View {
                 resetTitle: nil,
                 onChange: onChange,
             )
+            if let onNextEpisodeChange {
+                NextEpisodeRow(
+                    setting: settings.nextEpisode,
+                    unsetLabel: unsetLabel,
+                    onChange: onNextEpisodeChange,
+                )
+            }
         } header: {
             Text("Playback")
         } footer: {

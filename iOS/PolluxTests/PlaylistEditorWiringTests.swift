@@ -121,7 +121,7 @@ struct PlaylistEditorWiringTests {
         core.update(.newPlaylist)
         core.update(.renamePlaylistDraft("Top"))
         core.update(.setPlaylistDraftSetting(.nextEpisode(.fromTheTop)))
-        #expect(core.view.playlistEditor?.nextEpisode.isSet == true)
+        #expect(core.view.playlistEditor?.settings.nextEpisode.isSet == true)
         core.update(.savePlaylistDraft)
         try await waitFor { core.view.playlistEditor == nil }
         let id = try #require(try await stored(db).first?.id)
@@ -134,7 +134,7 @@ struct PlaylistEditorWiringTests {
 
         // Opening it again shows the value, and clean.
         core.update(.editPlaylist(playlistId: id))
-        #expect(core.view.playlistEditor?.nextEpisode.value == .fromTheTop)
+        #expect(core.view.playlistEditor?.settings.nextEpisode.value == .fromTheTop)
         #expect(core.view.playlistEditor?.dirty == false)
     }
 
@@ -223,5 +223,36 @@ struct PlaylistEditorWiringTests {
         #expect(core.view.playlistEditor?.settings.skipForwardSecs.value == 60)
         #expect(core.view.playlistEditor?.settings.skipForwardSecs.isSet == true)
         #expect(core.view.playlistEditor?.dirty == false)
+    }
+
+    @Test @MainActor func `the global next episode and show advanced settings are saved and shown`() async throws {
+        let (core, db) = try makeCore()
+        try await waitFor { !core.view.library.loading }
+        #expect(core.view.settings.nextEpisode.value == .playNext)
+        #expect(core.view.settings.nextEpisode.isSet == false)
+        #expect(core.view.showAdvanced == false)
+
+        core.update(.setGlobalSetting(.nextEpisode(.fromTheTop)))
+        core.update(.setGlobalSetting(.showAdvanced(true)))
+        #expect(core.view.settings.nextEpisode.value == .fromTheTop)
+        #expect(core.view.showAdvanced == true)
+
+        // The editor of a playlist follows the global value for what it does not set.
+        core.update(.newPlaylist)
+        #expect(core.view.playlistEditor?.settings.nextEpisode.value == .fromTheTop)
+        #expect(core.view.playlistEditor?.settings.nextEpisode.isSet == false)
+        core.update(.discardPlaylistDraft)
+
+        try await waitFor {
+            guard case let .allSettings(saved) = try await db.execute(.loadAllSettings) else { return false }
+            return saved.contains {
+                $0.scope == .global && $0.json.contains("from_the_top") && $0.json.contains("\"show_advanced\":true")
+            }
+        }
+        // Resetting puts them back to the defaults.
+        core.update(.setGlobalSetting(.nextEpisode(nil)))
+        core.update(.setGlobalSetting(.showAdvanced(nil)))
+        #expect(core.view.settings.nextEpisode.isSet == false)
+        #expect(core.view.showAdvanced == false)
     }
 }

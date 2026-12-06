@@ -142,7 +142,7 @@ fn every_kind_of_edit_is_a_step_that_can_be_taken_back() {
 
     // Back through all seven, in the other order.
     undo(&mut model);
-    assert!(!view(&model).next_episode.is_set);
+    assert!(!view(&model).settings.next_episode.is_set);
     undo(&mut model);
     assert_eq!(view(&model).rules.len(), 2);
     undo(&mut model);
@@ -162,7 +162,7 @@ fn every_kind_of_edit_is_a_step_that_can_be_taken_back() {
         redo(&mut model);
     }
     assert_eq!(targets(&model), vec!["a"]);
-    assert!(view(&model).next_episode.is_set);
+    assert!(view(&model).settings.next_episode.is_set);
     assert!(!view(&model).can_redo);
 }
 

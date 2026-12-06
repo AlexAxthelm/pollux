@@ -27,7 +27,7 @@ use crate::domain::{PlaybackRoute, RouteStep};
 use crate::effect::Effect;
 use crate::model::Model;
 use crate::playlists::find_playlist;
-use crate::view_model::{SettingValue, SettingsView};
+use crate::view_model::{NextEpisodeSettingView, SettingValue, SettingsView};
 use crate::Event;
 
 type Cmd = Command<Effect, Event>;
@@ -57,16 +57,20 @@ pub struct Settings {
     /// playlist's own value and the global one count: it does not follow the route of the playing
     /// episode (ADR-0044).
     pub next_episode: Option<NextEpisode>,
+    /// Whether to show the advanced settings all the time (US-0176). A preference of the global
+    /// level only: it is read from there and does not cascade (`show_advanced`).
+    pub show_advanced: Option<bool>,
     /// Keys in the saved document that this build has no setting for, kept as read.
     pub(crate) unknown: serde_json::Map<String, serde_json::Value>,
 }
 
 /// The keys this build knows. Anything else in a document is kept in `Settings::unknown`.
-const KNOWN_KEYS: [&str; 4] = [
+const KNOWN_KEYS: [&str; 5] = [
     "skip_forward_secs",
     "skip_back_secs",
     "resume_rewind_secs",
     "next_episode",
+    "show_advanced",
 ];
 
 /// How playback moves on when a playlist episode ends (ADR-0049).
@@ -132,6 +136,8 @@ pub enum SettingChange {
     SkipBackSecs(Option<u32>),
     ResumeRewindSecs(Option<u32>),
     NextEpisode(Option<NextEpisode>),
+    /// Show the advanced settings all the time (global only).
+    ShowAdvanced(Option<bool>),
 }
 
 impl SettingChange {
@@ -145,7 +151,7 @@ impl SettingChange {
                 v.is_none_or(|n| SKIP_SECS_RANGE.contains(&n))
             }
             Self::ResumeRewindSecs(v) => v.is_none_or(|n| REWIND_SECS_RANGE.contains(&n)),
-            Self::NextEpisode(_) => true,
+            Self::NextEpisode(_) | Self::ShowAdvanced(_) => true,
         }
     }
 }
@@ -166,6 +172,9 @@ impl Settings {
         }
         if let Some(next) = self.next_episode {
             map.insert("next_episode".to_string(), next.key().into());
+        }
+        if let Some(show) = self.show_advanced {
+            map.insert("show_advanced".to_string(), show.into());
         }
         serde_json::Value::Object(map).to_string()
     }
@@ -192,6 +201,9 @@ impl Settings {
                 .get("next_episode")
                 .and_then(serde_json::Value::as_str)
                 .and_then(NextEpisode::from_key),
+            show_advanced: map
+                .get("show_advanced")
+                .and_then(serde_json::Value::as_bool),
             unknown: map
                 .iter()
                 .filter(|(key, _)| !KNOWN_KEYS.contains(&key.as_str()))
@@ -201,7 +213,8 @@ impl Settings {
     }
 
     /// The changes that turn `saved` into `self`, one for each setting that differs: what a level
-    /// saved from an editor writes.
+    /// saved from an editor writes. `show_advanced` is left out: it is a preference of the global
+    /// level, which no editor edits.
     pub(crate) fn changes_from(&self, saved: &Settings) -> Vec<SettingChange> {
         let mut changes = Vec::new();
         if self.skip_forward_secs != saved.skip_forward_secs {
@@ -225,6 +238,7 @@ impl Settings {
             SettingChange::SkipBackSecs(v) => self.skip_back_secs = v,
             SettingChange::ResumeRewindSecs(v) => self.resume_rewind_secs = v,
             SettingChange::NextEpisode(v) => self.next_episode = v,
+            SettingChange::ShowAdvanced(v) => self.show_advanced = v,
         }
     }
 }
@@ -310,7 +324,19 @@ pub(crate) fn settings_view(
             level.resume_rewind_secs,
             inherited.resume_rewind_secs,
         ),
+        next_episode: NextEpisodeSettingView {
+            advanced: is_advanced(page, SettingKind::NextEpisode),
+            value: level.next_episode.unwrap_or(inherited.next_episode),
+            reset_value: inherited.next_episode,
+            is_set: level.next_episode.is_some(),
+        },
     }
+}
+
+/// Whether the advanced settings are shown all the time: the listener's permanent opt-in, kept in
+/// the global settings. Off until it is set (US-0176).
+pub(crate) fn show_advanced(model: &Model) -> bool {
+    model.global_settings.show_advanced == Some(true)
 }
 
 /// The settings pages there are, by the level each edits.
@@ -1861,5 +1887,109 @@ mod tests {
             PageLevel::Playlist,
         );
         assert!(playlist.skip_forward_secs.advanced && playlist.skip_forward_secs.is_set);
+    }
+
+    // --- The global page: Next episode, and the permanent Advanced opt-in ---
+
+    #[test]
+    fn the_global_page_has_a_next_episode_choice_that_follows_the_app_default() {
+        let mut model = Model::default();
+        let view = global_view(&model);
+        assert_eq!(view.next_episode.value, NextEpisode::PlayNext);
+        assert_eq!(view.next_episode.reset_value, NextEpisode::PlayNext);
+        assert!(!view.next_episode.is_set && !view.next_episode.advanced);
+
+        let _ = set(
+            &mut model,
+            SettingsScope::Global,
+            SettingChange::NextEpisode(Some(NextEpisode::FromTheTop)),
+        );
+        let view = global_view(&model);
+        assert_eq!(view.next_episode.value, NextEpisode::FromTheTop);
+        assert!(view.next_episode.is_set);
+        // A reset gives the app default.
+        let _ = set(
+            &mut model,
+            SettingsScope::Global,
+            SettingChange::NextEpisode(None),
+        );
+        assert!(!global_view(&model).next_episode.is_set);
+        assert_eq!(
+            global_view(&model).next_episode.value,
+            NextEpisode::PlayNext
+        );
+    }
+
+    #[test]
+    fn a_show_page_shows_the_global_next_episode_it_follows() {
+        let mut model = Model::default();
+        model.global_settings.next_episode = Some(NextEpisode::FromTheTop);
+        let view = subscription_view(&model, "s");
+        assert_eq!(view.next_episode.value, NextEpisode::FromTheTop);
+        assert_eq!(view.next_episode.reset_value, NextEpisode::FromTheTop);
+        assert!(!view.next_episode.is_set);
+    }
+
+    #[test]
+    fn showing_advanced_settings_all_the_time_is_a_saved_preference_that_starts_off() {
+        let mut model = Model::default();
+        assert!(!show_advanced(&model));
+        let _ = set(
+            &mut model,
+            SettingsScope::Global,
+            SettingChange::ShowAdvanced(Some(true)),
+        );
+        assert!(show_advanced(&model));
+        // It is saved in the global document, by name, and read back.
+        let saved = model.global_settings.to_json();
+        let value: serde_json::Value = serde_json::from_str(&saved).expect("valid JSON");
+        assert_eq!(value, serde_json::json!({ "show_advanced": true }));
+        assert_eq!(parsed(&saved).show_advanced, Some(true));
+        // Turning it off by reset, or by choosing off, shows them behind the switch again.
+        let _ = set(
+            &mut model,
+            SettingsScope::Global,
+            SettingChange::ShowAdvanced(Some(false)),
+        );
+        assert!(!show_advanced(&model));
+        let _ = set(
+            &mut model,
+            SettingsScope::Global,
+            SettingChange::ShowAdvanced(None),
+        );
+        assert_eq!(model.global_settings.to_json(), "{}");
+    }
+
+    #[test]
+    fn only_the_global_level_decides_whether_advanced_settings_are_always_shown() {
+        let mut model = Model::default();
+        // A playlist or show document that somehow names the key does not turn it on.
+        model.playlist_settings.insert(
+            "p".into(),
+            Settings {
+                show_advanced: Some(true),
+                ..Settings::default()
+            },
+        );
+        assert!(!show_advanced(&model));
+        // A bad value is read as unset, and the other keys are kept.
+        let level = parsed(r#"{"show_advanced": "yes", "skip_back_secs": 20}"#);
+        assert_eq!(level.show_advanced, None);
+        assert_eq!(level.skip_back_secs, Some(20));
+    }
+
+    #[test]
+    fn the_view_model_carries_the_preference_for_every_page_to_follow() {
+        use crux_core::App;
+        let mut model = Model::default();
+        assert!(!crate::Pollux.view(&model).show_advanced);
+        let _ = crate::Pollux
+            .update(
+                crate::Event::SetGlobalSetting(SettingChange::ShowAdvanced(Some(true))),
+                &mut model,
+            )
+            .effects()
+            .count();
+        assert!(crate::Pollux.view(&model).show_advanced);
     }
 }

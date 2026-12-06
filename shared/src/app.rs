@@ -890,6 +890,7 @@ impl App for Pollux {
             player: player::player_view(model),
             theme: theme_view(model.theme_id, model.theme_mode),
             settings: settings::global_view(model),
+            show_advanced: settings::show_advanced(model),
         }
     }
 }

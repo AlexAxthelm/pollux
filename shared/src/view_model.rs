@@ -19,6 +19,10 @@ pub struct ViewModel {
     pub theme: ThemeView,
     /// The global settings as the Settings screen shows them (see `SettingsView`).
     pub settings: SettingsView,
+    /// The listener has chosen to see the advanced settings all the time, so a page shows them
+    /// without its Advanced switch (the permanent opt-in, US-0176). A user preference, not a
+    /// setting that cascades.
+    pub show_advanced: bool,
 }
 
 /// The settings page for one level, one entry per setting. The global page and a subscription's
@@ -29,6 +33,8 @@ pub struct SettingsView {
     pub skip_forward_secs: SettingValue,
     pub skip_back_secs: SettingValue,
     pub resume_rewind_secs: SettingValue,
+    /// How a playlist moves on when an episode ends: a choice, not a number, so its own type.
+    pub next_episode: NextEpisodeSettingView,
 }
 
 impl Default for SettingsView {
@@ -140,8 +146,6 @@ pub struct PlaylistEditorView {
     /// whether the playlist sets the value, and `reset_value` is the global value, which is what a
     /// source with none of its own gets.
     pub settings: SettingsView,
-    /// The playlist's own **Next episode** setting, as the draft has it.
-    pub next_episode: NextEpisodeSettingView,
     /// A choice of sources that would make a loop, waiting for the listener to say whether to add it
     /// anyway (`ConfirmPlaylistLoop`) or not (`CancelPlaylistLoop`).
     pub loop_prompt: Option<LoopPromptView>,

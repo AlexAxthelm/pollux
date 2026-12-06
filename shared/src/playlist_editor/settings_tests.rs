@@ -73,14 +73,14 @@ fn setting_writes(ops: &[StorageOperation]) -> Vec<(SettingsScope, String)> {
 fn a_playlist_follows_the_global_value_until_one_is_set() {
     let mut model = Model::default();
     send(&mut model, Event::NewPlaylist);
-    let setting = view(&model).next_episode;
+    let setting = view(&model).settings.next_episode;
     assert_eq!(setting.value, NextEpisode::PlayNext);
     assert_eq!(setting.reset_value, NextEpisode::PlayNext);
     assert!(!setting.is_set);
 
     // The global value is what it follows, and what a reset gives.
     model.global_settings = from_the_top();
-    let setting = view(&model).next_episode;
+    let setting = view(&model).settings.next_episode;
     assert_eq!(setting.value, NextEpisode::FromTheTop);
     assert_eq!(setting.reset_value, NextEpisode::FromTheTop);
     assert!(!setting.is_set);
@@ -89,7 +89,7 @@ fn a_playlist_follows_the_global_value_until_one_is_set() {
         &mut model,
         Event::SetPlaylistDraftSetting(SettingChange::NextEpisode(Some(NextEpisode::PlayNext))),
     );
-    let setting = view(&model).next_episode;
+    let setting = view(&model).settings.next_episode;
     assert_eq!(setting.value, NextEpisode::PlayNext);
     assert_eq!(setting.reset_value, NextEpisode::FromTheTop);
     assert!(
@@ -115,8 +115,8 @@ fn opening_a_saved_playlist_shows_its_setting_and_is_clean() {
         },
     );
     let editor = view(&model);
-    assert_eq!(editor.next_episode.value, NextEpisode::FromTheTop);
-    assert!(editor.next_episode.is_set);
+    assert_eq!(editor.settings.next_episode.value, NextEpisode::FromTheTop);
+    assert!(editor.settings.next_episode.is_set);
     assert!(!editor.dirty);
 }
 
@@ -183,7 +183,10 @@ fn a_playlist_that_did_not_save_leaves_no_settings_behind() {
     assert!(setting_writes(&ops).is_empty());
     assert!(!model.playlist_settings.contains_key("p"));
     // The draft keeps what was chosen, and saving again writes it.
-    assert_eq!(view(&model).next_episode.value, NextEpisode::FromTheTop);
+    assert_eq!(
+        view(&model).settings.next_episode.value,
+        NextEpisode::FromTheTop
+    );
     send(&mut model, Event::SavePlaylistDraft);
     assert_eq!(setting_writes(&saved_ok(&mut model)).len(), 1);
 }
@@ -228,7 +231,7 @@ fn the_setting_cannot_change_while_a_save_is_out() {
         &mut model,
         Event::SetPlaylistDraftSetting(SettingChange::NextEpisode(Some(NextEpisode::FromTheTop))),
     );
-    assert!(!view(&model).next_episode.is_set);
+    assert!(!view(&model).settings.next_episode.is_set);
 }
 
 #[test]
@@ -362,5 +365,5 @@ fn the_skip_and_rewind_settings_are_behind_the_advanced_switch_and_next_episode_
     assert!(editor.settings.skip_forward_secs.advanced);
     assert!(editor.settings.skip_back_secs.advanced);
     assert!(editor.settings.resume_rewind_secs.advanced);
-    assert!(!editor.next_episode.advanced);
+    assert!(!editor.settings.next_episode.advanced);
 }

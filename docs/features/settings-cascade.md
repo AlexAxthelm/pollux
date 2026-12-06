@@ -162,7 +162,7 @@ the play context**, so after a restart they are resolved again from the route; t
 ones the episode had only if a step of the route was also gone by then.
 
 Not built yet: episode settings and their pages, a playlist's settings page outside the editor, the
-global control for Next episode, showing one value when every source agrees, and the Advanced switch beyond a playlist's editor (it is built there: the skip and rewind overrides are behind it, and the core says per level which settings are advanced). See [[settings]] for the screens and
+a Next episode control on a subscription's page, showing one value when every source agrees, and the Advanced switch beyond a playlist's editor (it is built there: the skip and rewind overrides are behind it, and the core says per level which settings are advanced). See [[settings]] for the screens and
 [[ADR-0045 Settings are saved as one JSON document per level]] for how settings are saved.
 
 ## Open questions
