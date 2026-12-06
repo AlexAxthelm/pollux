@@ -172,4 +172,28 @@ struct PlaylistEditorWiringTests {
         let savedA = try #require(try await stored(db).first { $0.id == idA })
         #expect(savedA.sources.map(\.source) == [.playlist(id: idB)])
     }
+
+    @Test @MainActor func `undo and redo walk the draft back and forward through the real core`() async throws {
+        let (core, _) = try makeCore()
+        try await waitFor { !core.view.library.loading }
+        core.update(.newPlaylist)
+        for typed in ["T", "To", "Top"] {
+            core.update(.renamePlaylistDraft(typed))
+        }
+        core.update(.addPlaylistRule(kind: .sortBySource))
+        #expect(core.view.playlistEditor?.canUndo == true)
+        #expect(core.view.playlistEditor?.canRedo == false)
+
+        core.update(.undoPlaylistEdit)
+        #expect(core.view.playlistEditor?.rules.count == 1)
+        #expect(core.view.playlistEditor?.name == "Top")
+        #expect(core.view.playlistEditor?.canRedo == true)
+        core.update(.undoPlaylistEdit)
+        #expect(core.view.playlistEditor?.name == "", "the typing is one step")
+        core.update(.redoPlaylistEdit)
+        core.update(.redoPlaylistEdit)
+        #expect(core.view.playlistEditor?.name == "Top")
+        #expect(core.view.playlistEditor?.rules.count == 2)
+        #expect(core.view.playlistEditor?.canRedo == false)
+    }
 }

@@ -12,7 +12,7 @@
 //! and the rows below), the rules (`rules.rs`), the counts under each rule (`counts.rs`) and the
 //! preview (`preview.rs`), and the playlist's **Next episode** setting (saved with the playlist, as its
 //! own settings document), and the confirmation before a source makes a loop (`loops.rs`, ADR-0048).
-//! Not built: undo and redo, and the other playlist settings.
+//! and undo and redo (`history.rs`). Not built: the other playlist settings.
 //!
 //! **Save** stores the playlist whole, and only when it has a name. When storage confirms, the
 //! saved list is updated, the editor closes, and what depends on playlists is counted again (the
@@ -72,6 +72,8 @@ pub struct PlaylistEditor {
     pub saved_next_episode: Option<NextEpisode>,
     /// A choice of sources held until the listener says whether to make a loop (`loops.rs`).
     pub pending_loop: Option<loops::PendingLoop>,
+    /// What can be undone and redone (`history.rs`).
+    pub history: history::History,
 }
 
 impl PlaylistEditor {
@@ -108,6 +110,7 @@ pub(crate) fn new_blank(model: &mut Model) -> Cmd {
         next_episode: None,
         saved_next_episode: None,
         pending_loop: None,
+        history: history::History::default(),
     });
     counts::after_edit(model)
 }
@@ -143,6 +146,7 @@ pub(crate) fn edit(model: &mut Model, playlist_id: &str) -> Cmd {
         next_episode,
         saved_next_episode: next_episode,
         pending_loop: None,
+        history: history::History::default(),
     });
     counts::after_edit(model)
 }
@@ -420,6 +424,8 @@ pub(crate) fn view(model: &Model) -> Option<PlaylistEditorView> {
         rules: rules::views(&editor.draft.rules, editor.counts.as_ref()),
         preview: preview::view(model),
         loop_prompt: loops::prompt(model),
+        can_undo: editor.history.can_undo(),
+        can_redo: editor.history.can_redo(),
         next_episode: {
             // A reset gives what the global setting says, so that is what an unset value shows.
             let follows = settings::resolve([&model.global_settings]).next_episode;
@@ -476,12 +482,15 @@ fn source_view(model: &Model, entry: &PlaylistSourceEntry) -> EditorSourceView {
 }
 
 pub(crate) mod counts;
+pub(crate) mod history;
 pub(crate) mod loops;
 pub(crate) mod preview;
 pub(crate) mod rules;
 
 #[cfg(test)]
 mod counts_tests;
+#[cfg(test)]
+mod history_tests;
 #[cfg(test)]
 mod loops_tests;
 #[cfg(test)]

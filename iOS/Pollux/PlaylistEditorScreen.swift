@@ -63,6 +63,20 @@ struct PlaylistEditorScreen: View {
                     Button("Cancel") { cancel() }
                         .disabled(editor?.saving ?? false)
                 }
+                // Undo takes back the last edit, repeatedly; Redo is there once something has been
+                // undone (US-0245).
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button { stepHistory(.undoPlaylistEdit) } label: {
+                        Label("Undo", systemImage: "arrow.uturn.backward")
+                    }
+                    .disabled(!(editor?.canUndo ?? false) || (editor?.saving ?? false))
+                    if editor?.canRedo ?? false {
+                        Button { stepHistory(.redoPlaylistEdit) } label: {
+                            Label("Redo", systemImage: "arrow.uturn.forward")
+                        }
+                        .disabled(editor?.saving ?? false)
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     if editor?.saving ?? false {
                         ProgressView()
@@ -127,6 +141,15 @@ struct PlaylistEditorScreen: View {
         }
         // A swipe down must not lose changes: it is allowed only when there are none.
         .interactiveDismissDisabled(editor?.dirty ?? false)
+    }
+
+    /// Undo or redo, then show the name the core went back to: the field keeps its own text so that
+    /// typing is never interrupted, so a name changed by the core has to be put in it.
+    private func stepHistory(_ event: Event) {
+        core.update(event)
+        if let coreName = core.view.playlistEditor?.name, coreName != name {
+            name = coreName
+        }
     }
 
     /// Leaving with changes asks first; with none, just leaves.

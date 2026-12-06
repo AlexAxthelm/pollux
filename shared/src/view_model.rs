@@ -136,6 +136,11 @@ pub struct PlaylistEditorView {
     /// A choice of sources that would make a loop, waiting for the listener to say whether to add it
     /// anyway (`ConfirmPlaylistLoop`) or not (`CancelPlaylistLoop`).
     pub loop_prompt: Option<LoopPromptView>,
+    /// There is an edit to take back (`UndoPlaylistEdit`).
+    pub can_undo: bool,
+    /// Something has been undone and can be done again (`RedoPlaylistEdit`); the shell shows Redo
+    /// only while this is set.
+    pub can_redo: bool,
 }
 
 /// The question asked before a source makes a loop (ADR-0048).

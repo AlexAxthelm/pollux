@@ -23,6 +23,7 @@ use crate::model::{DownloadProgress, Model, QueuedDownload};
 use crate::player;
 use crate::playlist_advance;
 use crate::playlist_editor;
+use crate::playlist_editor::history::tracked;
 use crate::playlist_view;
 use crate::playlists;
 use crate::settings::{self, SettingChange, SettingsScope};
@@ -738,32 +739,44 @@ impl App for Pollux {
             Event::ClosePlaylist => playlist_view::close(model),
             Event::NewPlaylist => playlist_editor::new_blank(model),
             Event::EditPlaylist { playlist_id } => playlist_editor::edit(model, &playlist_id),
-            Event::RenamePlaylistDraft(name) => playlist_editor::rename(model, name),
+            Event::RenamePlaylistDraft(name) => {
+                // Typing is one step until something else is edited.
+                tracked(model, Some("name".into()), |m| {
+                    playlist_editor::rename(m, name)
+                })
+            }
             Event::DiscardPlaylistDraft => playlist_editor::discard(model),
             Event::SavePlaylistDraft => playlist_editor::save(model),
-            Event::ChoosePlaylistSources { picker, chosen } => {
-                playlist_editor::choose_sources(model, picker, chosen)
-            }
-            Event::RemovePlaylistSource { entry_id } => {
-                playlist_editor::remove_source(model, &entry_id)
-            }
-            Event::MovePlaylistSource { entry_id, to } => {
-                playlist_editor::move_source(model, &entry_id, to as usize)
-            }
-            Event::ConfirmPlaylistLoop => playlist_editor::loops::confirm(model),
+            Event::UndoPlaylistEdit => playlist_editor::history::undo(model),
+            Event::RedoPlaylistEdit => playlist_editor::history::redo(model),
+            Event::ChoosePlaylistSources { picker, chosen } => tracked(model, None, |m| {
+                playlist_editor::choose_sources(m, picker, chosen)
+            }),
+            Event::RemovePlaylistSource { entry_id } => tracked(model, None, |m| {
+                playlist_editor::remove_source(m, &entry_id)
+            }),
+            Event::MovePlaylistSource { entry_id, to } => tracked(model, None, |m| {
+                playlist_editor::move_source(m, &entry_id, to as usize)
+            }),
+            Event::ConfirmPlaylistLoop => tracked(model, None, playlist_editor::loops::confirm),
             Event::CancelPlaylistLoop => playlist_editor::loops::cancel(model),
             Event::SetPlaylistDraftNextEpisode(value) => {
-                playlist_editor::set_next_episode(model, value)
+                tracked(model, None, |m| playlist_editor::set_next_episode(m, value))
             }
-            Event::AddPlaylistRule { kind } => playlist_editor::rules::add(model, kind),
-            Event::RemovePlaylistRule { index } => {
-                playlist_editor::rules::remove(model, index as usize)
+            Event::AddPlaylistRule { kind } => {
+                tracked(model, None, |m| playlist_editor::rules::add(m, kind))
             }
-            Event::MovePlaylistRule { index, to } => {
-                playlist_editor::rules::move_to(model, index as usize, to as usize)
-            }
+            Event::RemovePlaylistRule { index } => tracked(model, None, |m| {
+                playlist_editor::rules::remove(m, index as usize)
+            }),
+            Event::MovePlaylistRule { index, to } => tracked(model, None, |m| {
+                playlist_editor::rules::move_to(m, index as usize, to as usize)
+            }),
             Event::SetPlaylistRule { index, rule } => {
-                playlist_editor::rules::set(model, index as usize, rule)
+                // Typing or stepping one rule's values is one step until something else is edited.
+                tracked(model, Some(format!("rule:{index}")), |m| {
+                    playlist_editor::rules::set(m, index as usize, rule)
+                })
             }
             Event::ResolvePlaylistDraft => playlist_editor::counts::settle(model),
             Event::ShowPlaylistPreview => playlist_editor::preview::show(model),
@@ -1624,6 +1637,10 @@ pub enum Event {
         entry_id: String,
         to: u32,
     },
+    /// The listener pressed Undo in the editor: the draft goes back to before its last edit.
+    UndoPlaylistEdit,
+    /// The listener pressed Redo: the edit that was undone is done again.
+    RedoPlaylistEdit,
     /// The listener said to add the held choice of sources anyway, making the loop.
     ConfirmPlaylistLoop,
     /// The listener said not to: the held choice is dropped.
