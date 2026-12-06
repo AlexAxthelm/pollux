@@ -1,8 +1,7 @@
 import App
 import Foundation
-import Testing
-
 @testable import Pollux
+import Testing
 
 // MARK: - Test double
 
@@ -19,8 +18,8 @@ private final class FeedStubProtocol: URLProtocol, @unchecked Sendable {
     }
 
     private static let lock = NSLock()
-    nonisolated(unsafe) private static var stub = Stub()
-    nonisolated(unsafe) private static var lastRequest: URLRequest?
+    private nonisolated(unsafe) static var stub = Stub()
+    private nonisolated(unsafe) static var lastRequest: URLRequest?
 
     static func configure(_ stub: Stub) {
         lock.lock()
@@ -35,8 +34,13 @@ private final class FeedStubProtocol: URLProtocol, @unchecked Sendable {
         return lastRequest
     }
 
-    override class func canInit(with _: URLRequest) -> Bool { true }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override class func canInit(with _: URLRequest) -> Bool {
+        true
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest {
+        request
+    }
 
     override func startLoading() {
         Self.lock.lock()
@@ -96,7 +100,7 @@ private func fetch(etag: String? = nil, lastModified: String? = nil) async -> Fe
 
 @Suite("FeedFetcher", .serialized)
 struct FeedFetcherTests {
-    @Test func sendsStoredValidatorsAsConditionalHeaders() async throws {
+    @Test func `sends stored validators as conditional headers`() async throws {
         FeedStubProtocol.configure(.init(statusCode: 304))
 
         _ = await fetch(etag: "\"v1\"", lastModified: "Wed, 01 Oct 2026 00:00:00 GMT")
@@ -106,7 +110,7 @@ struct FeedFetcherTests {
         #expect(request.value(forHTTPHeaderField: "If-Modified-Since") == "Wed, 01 Oct 2026 00:00:00 GMT")
     }
 
-    @Test func sendsNoConditionalHeadersWithoutValidators() async throws {
+    @Test func `sends no conditional headers without validators`() async throws {
         FeedStubProtocol.configure(.init())
 
         _ = await fetch()
@@ -116,7 +120,7 @@ struct FeedFetcherTests {
         #expect(request.value(forHTTPHeaderField: "If-Modified-Since") == nil)
     }
 
-    @Test func sendsOnlyTheValidatorsItHas() async throws {
+    @Test func `sends only the validators it has`() async throws {
         FeedStubProtocol.configure(.init())
 
         _ = await fetch(etag: "\"only-etag\"")
@@ -126,7 +130,7 @@ struct FeedFetcherTests {
         #expect(request.value(forHTTPHeaderField: "If-Modified-Since") == nil)
     }
 
-    @Test func bypassesTheLocalCacheSoA304IsNotMasked() async throws {
+    @Test func `bypasses the local cache so A 304 is not masked`() async throws {
         FeedStubProtocol.configure(.init())
 
         _ = await fetch(etag: "\"v1\"")
@@ -135,7 +139,7 @@ struct FeedFetcherTests {
         #expect(request.cachePolicy == .reloadIgnoringLocalCacheData)
     }
 
-    @Test func usesAShortIdleTimeoutSoAHungHostCannotStallTheQueue() async throws {
+    @Test func `uses A short idle timeout so A hung host cannot stall the queue`() async throws {
         FeedStubProtocol.configure(.init())
 
         _ = await fetch()
@@ -148,7 +152,7 @@ struct FeedFetcherTests {
         )
     }
 
-    @Test func appliesTheTimeoutToConditionalRequestsToo() async throws {
+    @Test func `applies the timeout to conditional requests too`() async throws {
         FeedStubProtocol.configure(.init(statusCode: 304))
 
         _ = await fetch(etag: "\"v1\"", lastModified: "Wed, 01 Oct 2026 00:00:00 GMT")
@@ -157,7 +161,7 @@ struct FeedFetcherTests {
         #expect(request.timeoutInterval == FeedFetcher.requestTimeout)
     }
 
-    @Test func forwardsStatusBodyAndValidatorHeaders() async {
+    @Test func `forwards status body and validator headers`() async {
         FeedStubProtocol.configure(.init(
             statusCode: 200,
             headers: ["ETag": "\"v2\"", "Last-Modified": "Thu, 02 Oct 2026 00:00:00 GMT"],
@@ -173,7 +177,7 @@ struct FeedFetcherTests {
         #expect(fetched?.retryAfter == nil)
     }
 
-    @Test func passesThroughA304WithNoBody() async {
+    @Test func `passes through A 304 with no body`() async {
         FeedStubProtocol.configure(.init(statusCode: 304, headers: ["ETag": "\"v1\""]))
 
         let fetched = await fetch(etag: "\"v1\"")
@@ -183,7 +187,7 @@ struct FeedFetcherTests {
         #expect(fetched?.etag == "\"v1\"")
     }
 
-    @Test func forwardsRetryAfterVerbatimOnA429() async {
+    @Test func `forwards retry after verbatim on A 429`() async {
         // Interpreting the header (seconds or any of the three HTTP-date forms) is the core's
         // job, so the shell must hand it over untouched.
         for value in ["120", "Sun, 06 Nov 1994 08:49:37 GMT", "Sunday, 06-Nov-94 08:49:37 GMT"] {
@@ -196,7 +200,7 @@ struct FeedFetcherTests {
         }
     }
 
-    @Test func missingHeadersComeBackNil() async {
+    @Test func `missing headers come back nil`() async {
         FeedStubProtocol.configure(.init(statusCode: 200))
 
         let fetched = await fetch()
@@ -210,7 +214,7 @@ struct FeedFetcherTests {
         URLError.Code.notConnectedToInternet, .networkConnectionLost, .dataNotAllowed,
         .internationalRoamingOff, .callIsActive,
     ])
-    func reportsADeviceConnectivityFailureAsUnreachable(code: URLError.Code) async {
+    func `reports A device connectivity failure as unreachable`(code: URLError.Code) async {
         FeedStubProtocol.configure(.init(failure: URLError(code)))
 
         let result = await FeedFetcher.fetch(
@@ -227,7 +231,7 @@ struct FeedFetcherTests {
         URLError.Code.cannotConnectToHost, .cannotFindHost, .timedOut, .secureConnectionFailed,
         .badServerResponse,
     ])
-    func reportsAHostSideTransportFailureAsAnError(code: URLError.Code) async {
+    func `reports A host side transport failure as an error`(code: URLError.Code) async {
         // These can't be told apart from a dead or refusing host, so they stay plain
         // errors and the core backs the feed off.
         FeedStubProtocol.configure(.init(failure: URLError(code)))
@@ -242,7 +246,7 @@ struct FeedFetcherTests {
         }
     }
 
-    @Test func rejectsAnInvalidURLWithoutTouchingTheNetwork() async {
+    @Test func `rejects an invalid URL without touching the network`() async {
         FeedStubProtocol.configure(.init())
 
         let result = await FeedFetcher.fetch(

@@ -1,8 +1,7 @@
 import App
 import Foundation
-import Testing
-
 @testable import Pollux
+import Testing
 
 // These drive a real `Core` and the real Rust core behind it, against a temporary database
 // and a stubbed network. The Rust tests cover what the core *decides*; these cover that
@@ -40,8 +39,10 @@ private func makeRig(seed: (DatabaseManager, StubServer) async throws -> Void = 
     return Rig(core: core, db: db, server: server, scheduled: scheduled)
 }
 
-private let longAgo: Int64 = 1_000
-private func now() -> Int64 { Int64(Date().timeIntervalSince1970) }
+private let longAgo: Int64 = 1000
+private func now() -> Int64 {
+    Int64(Date().timeIntervalSince1970)
+}
 
 /// A subscription that was last refreshed long ago, so it is due, with a stored ETag.
 private func dueSubscription(_ server: StubServer, id: String, title: String? = nil) -> Subscription {
@@ -63,7 +64,9 @@ private struct TimedOut: Error {}
 private func waitUntil(timeout: Duration = .seconds(15), _ condition: () async throws -> Bool) async throws {
     let deadline = ContinuousClock.now + timeout
     while try await !condition() {
-        if ContinuousClock.now > deadline { throw TimedOut() }
+        if ContinuousClock.now > deadline {
+            throw TimedOut()
+        }
         try await Task.sleep(for: .milliseconds(10))
     }
 }
@@ -94,7 +97,7 @@ struct CoreWiringTests {
     // MARK: Foreground
 
     @Test(.timeLimit(.minutes(1)))
-    func aFailedSettingsReadIsRetriedWhenTheAppBecomesActive() async throws {
+    func `a failed settings read is retried when the app becomes active`() async throws {
         // The launch read finds no settings table, so it fails (in a throwaway database).
         let rig = try await makeRig { db, _ in
             try await db.db.write { try $0.execute(sql: "ALTER TABLE settings RENAME TO settings_off") }
@@ -117,7 +120,7 @@ struct CoreWiringTests {
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func becomingActiveRefreshesDueFeedsUsingTheirStoredValidators() async throws {
+    func `becoming active refreshes due feeds using their stored validators`() async throws {
         let rig = try await makeRig { db, server in
             try await db.execute(.upsertSubscription(dueSubscription(server, id: "a")))
             server.reply("/a.rss", notModified())
@@ -133,7 +136,7 @@ struct CoreWiringTests {
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func activationBeforeTheLibraryLoadsIsHeldAndHonouredNotDropped() async throws {
+    func `activation before the library loads is held and honoured not dropped`() async throws {
         // The cold-launch race: `appBecameActive` can run before the first library load has
         // returned. The core must hold the request rather than judge an empty library.
         let rig = try await makeRig { db, server in
@@ -149,7 +152,7 @@ struct CoreWiringTests {
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func aFeedThatIsNotDueIsNotFetchedOnActivation() async throws {
+    func `a feed that is not due is not fetched on activation`() async throws {
         let rig = try await makeRig { db, server in
             var fresh = dueSubscription(server, id: "a")
             fresh.lastRefreshed = now()
@@ -165,7 +168,7 @@ struct CoreWiringTests {
 
     // MARK: Background
 
-    @Test func enteringTheBackgroundSchedulesAnotherWakeUp() async throws {
+    @Test func `entering the background schedules another wake up`() async throws {
         let rig = try await makeRig()
 
         rig.core.appEnteredBackground()
@@ -175,7 +178,7 @@ struct CoreWiringTests {
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func theBackgroundTaskWaitsForTheLibraryThenRefreshesEveryDueFeedInOrder() async throws {
+    func `the background task waits for the library then refreshes every due feed in order`() async throws {
         let rig = try await makeRig { db, server in
             try await db.execute(.upsertSubscription(dueSubscription(server, id: "b", title: "Bravo")))
             try await db.execute(.upsertSubscription(dueSubscription(server, id: "a", title: "Alpha")))
@@ -192,7 +195,7 @@ struct CoreWiringTests {
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func theBackgroundTaskReschedulesBeforeItRefreshes() async throws {
+    func `the background task reschedules before it refreshes`() async throws {
         let rig = try await makeRig { db, server in
             try await db.execute(.upsertSubscription(dueSubscription(server, id: "a")))
             server.reply("/a.rss", .init(status: 304, hold: true))
@@ -208,7 +211,7 @@ struct CoreWiringTests {
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func cancellingTheBackgroundTaskStopsFurtherFeedsButLetsTheActiveOneFinish() async throws {
+    func `cancelling the background task stops further feeds but lets the active one finish`() async throws {
         let rig = try await makeRig { db, server in
             try await db.execute(.upsertSubscription(dueSubscription(server, id: "a", title: "Alpha")))
             try await db.execute(.upsertSubscription(dueSubscription(server, id: "b", title: "Bravo")))
@@ -230,7 +233,7 @@ struct CoreWiringTests {
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func withoutCancellationBothFeedsAreFetched() async throws {
+    func `without cancellation both feeds are fetched`() async throws {
         // The control for the test above: the same setup, never cancelled, fetches b too.
         let rig = try await makeRig { db, server in
             try await db.execute(.upsertSubscription(dueSubscription(server, id: "a", title: "Alpha")))
@@ -250,7 +253,7 @@ struct CoreWiringTests {
     // MARK: Downloads
 
     @Test(.timeLimit(.minutes(1)))
-    func aBackgroundLaunchDoesNotResumeInterruptedDownloadsButActivationDoes() async throws {
+    func `a background launch does not resume interrupted downloads but activation does`() async throws {
         let rig = try await makeRig { db, server in
             var sub = dueSubscription(server, id: "s")
             sub.lastRefreshed = now() // not due: this test is about downloads, not refresh
@@ -261,7 +264,7 @@ struct CoreWiringTests {
                 playbackStatus: .unplayed, playbackPositionSecs: nil, downloadStatus: .downloading,
                 isFlagged: false, fileSizeBytes: nil, localPath: nil,
             )))
-            server.reply("/e1.mp3", .init(body: Data(repeating: 7, count: 2_048)))
+            server.reply("/e1.mp3", .init(body: Data(repeating: 7, count: 2048)))
         }
 
         // What the refresh task does: launch the core and refresh. It never becomes active.
@@ -300,7 +303,7 @@ private func seedPlayContext(_ db: DatabaseManager) async throws {
     try await db.execute(.savePlayContext(episodeId: "ep", source: .subscription(id: "sub"), routeJson: "[]"))
 }
 
-@Test @MainActor func restoringTheSavedEpisodeDoesNotCreateTheAudioEngine() async throws {
+@Test @MainActor func `restoring the saved episode does not create the audio engine`() async throws {
     let rig = try await makeRig { db, _ in try await seedPlayContext(db) }
 
     // The mini-player comes back (this is also what a background-refresh launch does)…
@@ -311,7 +314,7 @@ private func seedPlayContext(_ db: DatabaseManager) async throws {
     #expect(!rig.core.hasPlaybackEngine)
 }
 
-@Test @MainActor func theFirstPlayRequestCreatesTheAudioEngine() async throws {
+@Test @MainActor func `the first play request creates the audio engine`() async throws {
     let rig = try await makeRig { db, _ in try await seedPlayContext(db) }
     try await waitUntil { rig.core.playerState.player != nil }
     #expect(!rig.core.hasPlaybackEngine)
@@ -325,7 +328,7 @@ private func seedPlayContext(_ db: DatabaseManager) async throws {
 
 // MARK: - The player changes without disturbing the list
 
-@Test @MainActor func aPositionTickRepublishesThePlayerButNotTheListView() async throws {
+@Test @MainActor func `a position tick republishes the player but not the list view`() async throws {
     let rig = try await makeRig { db, _ in try await seedPlayContext(db) }
     try await waitUntil { rig.core.playerState.player != nil }
     let viewPublishes = Publishes(rig.core.$view)
@@ -343,7 +346,7 @@ private func seedPlayContext(_ db: DatabaseManager) async throws {
     #expect(viewPublishes.count == 0)
 }
 
-@Test @MainActor func aRepeatedIdenticalPlayerIsNotRepublished() async throws {
+@Test @MainActor func `a repeated identical player is not republished`() async throws {
     let rig = try await makeRig { db, _ in try await seedPlayContext(db) }
     try await waitUntil { rig.core.playerState.player != nil }
     rig.core.update(.playerTick(session: 0, positionSecs: 50))
@@ -355,7 +358,7 @@ private func seedPlayContext(_ db: DatabaseManager) async throws {
     #expect(playerPublishes.count == 0)
 }
 
-@Test @MainActor func aRealChangeToTheListStillRepublishesTheView() async throws {
+@Test @MainActor func `a real change to the list still republishes the view`() async throws {
     let rig = try await makeRig { db, _ in try await seedPlayContext(db) }
     try await waitUntil { rig.core.playerState.player != nil }
     let viewPublishes = Publishes(rig.core.$view)
@@ -367,7 +370,7 @@ private func seedPlayContext(_ db: DatabaseManager) async throws {
     #expect(rig.core.view.theme.id == .nord)
 }
 
-@Test @MainActor func theViewModelKeptForTheListNeverCarriesAPlayer() async throws {
+@Test @MainActor func `the view model kept for the list never carries A player`() async throws {
     let rig = try await makeRig { db, _ in try await seedPlayContext(db) }
     try await waitUntil { rig.core.playerState.player != nil }
 

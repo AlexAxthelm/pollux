@@ -82,7 +82,7 @@ struct PlaybackSettingsSection: View {
     /// where it follows the app default, and what it follows on a subscription's page.
     let unsetLabel: String
     let onChange: (SettingChange) -> Void
-    /// The Next episode choice, on a page that has one (the global page); `nil` leaves it out.
+    /// The Next episode choice, on a page that has one (the global page and a podcast's); `nil` leaves it out.
     var onNextEpisodeChange: ((NextEpisode?) -> Void)?
 
     var body: some View {

@@ -41,6 +41,11 @@ struct SubscriptionSettingsScreen: View {
                     onChange: {
                         core.update(.setSubscriptionSetting(subscriptionId: subscription.id, change: $0))
                     },
+                    onNextEpisodeChange: {
+                        core.update(.setSubscriptionSetting(
+                            subscriptionId: subscription.id, change: .nextEpisode($0),
+                        ))
+                    },
                 )
                 librarySection
             } else {

@@ -183,7 +183,8 @@ struct PlaylistStorageTests {
         _ db: DatabaseManager, _ ids: [String]?,
     ) async throws -> [ResolverEpisode] {
         guard case let .resolverEpisodes(rows) = try await db.execute(
-            .listEpisodesForResolution(subscriptionIds: ids))
+            .listEpisodesForResolution(subscriptionIds: ids),
+        )
         else {
             Issue.record("Expected .resolverEpisodes")
             return []
@@ -235,7 +236,8 @@ struct PlaylistStorageTests {
         let db = try makeManager()
         try await seedShows(db)
         guard case let .episodes(found) = try await db.execute(
-            .getEpisodes(ids: ["c1", "gone", "a2", "a1"]))
+            .getEpisodes(ids: ["c1", "gone", "a2", "a1"]),
+        )
         else {
             Issue.record("Expected .episodes")
             return

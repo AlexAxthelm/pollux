@@ -1,9 +1,8 @@
 import App
 import AVFoundation
 import Foundation
-import Testing
-
 @testable import Pollux
+import Testing
 
 // These drive the real `PlaybackManager` (and so a real `AVPlayer`) against files in a
 // temporary storage root. Nothing is played: loads are paused (`autoplay: false`), which is
@@ -55,7 +54,9 @@ final class AudioSessionProbe: @unchecked Sendable {
 
     func claim() throws {
         claims += 1
-        if refuse { throw Refused() }
+        if refuse {
+            throw Refused()
+        }
     }
 
     func release() throws {
@@ -164,8 +165,8 @@ func waitUntil(timeout: Double = 5, _ condition: @MainActor () -> Bool) async th
     }
 }
 
-@Suite @MainActor struct PlaybackManagerTests {
-    @Test func loadingAPlayableFileLoadsIt() throws {
+@MainActor struct PlaybackManagerTests {
+    @Test func `loading A playable file loads it`() throws {
         let rig = makeEngineRig()
         let path = try rig.installAudio()
 
@@ -178,7 +179,7 @@ func waitUntil(timeout: Double = 5, _ condition: @MainActor () -> Bool) async th
         #expect(rig.manager.currentSession == 1)
     }
 
-    @Test func aFailedLoadLeavesNothingLoadedNotTheOldItem() throws {
+    @Test func `a failed load leaves nothing loaded not the old item`() throws {
         let rig = makeEngineRig()
         let path = try rig.installAudio()
         #expect(
@@ -197,7 +198,7 @@ func waitUntil(timeout: Double = 5, _ condition: @MainActor () -> Bool) async th
         #expect(rig.manager.currentSession == nil)
     }
 
-    @Test func anUnusableStreamURLAlsoUnloadsThePreviousItem() throws {
+    @Test func `an unusable stream URL also unloads the previous item`() throws {
         let rig = makeEngineRig()
         let path = try rig.installAudio()
         _ = rig.manager.perform(
@@ -213,7 +214,7 @@ func waitUntil(timeout: Double = 5, _ condition: @MainActor () -> Bool) async th
         #expect(rig.manager.currentSession == nil)
     }
 
-    @Test func aFailedLoadWithNothingLoadedIsHarmless() {
+    @Test func `a failed load with nothing loaded is harmless`() {
         let rig = makeEngineRig()
 
         let result = rig.manager.perform(
@@ -226,7 +227,7 @@ func waitUntil(timeout: Double = 5, _ condition: @MainActor () -> Bool) async th
 
     // MARK: - Test housekeeping
 
-    @Test func aRigRemovesItsStorageRootWhenItIsReleased() throws {
+    @Test func `a rig removes its storage root when it is released`() throws {
         let location: URL
         do {
             let rig = makeEngineRig()
@@ -239,10 +240,10 @@ func waitUntil(timeout: Double = 5, _ condition: @MainActor () -> Bool) async th
 
     // MARK: - Releasing the audio session
 
-    @Test func stoppingReleasesTheAudioSession() throws {
+    @Test func `stopping releases the audio session`() throws {
         let rig = makeEngineRig()
-        _ = rig.manager.perform(
-            .load(session: 1, media: .local(localPath: try rig.installAudio()), startSecs: 0, autoplay: true),
+        _ = try rig.manager.perform(
+            .load(session: 1, media: .local(localPath: rig.installAudio()), startSecs: 0, autoplay: true),
         )
 
         _ = rig.manager.perform(.stop)
@@ -250,7 +251,7 @@ func waitUntil(timeout: Double = 5, _ condition: @MainActor () -> Bool) async th
         #expect(rig.audio.releases == 1)
     }
 
-    @Test func aRefusedReleaseIsTriedAgainUntilItWorks() async throws {
+    @Test func `a refused release is tried again until it works`() async throws {
         // The system refuses to deactivate while the stopped item's I/O is winding down; if the
         // refusal were dropped, other apps would never be told they may resume.
         let rig = makeEngineRig()
@@ -264,7 +265,7 @@ func waitUntil(timeout: Double = 5, _ condition: @MainActor () -> Bool) async th
         #expect(rig.audio.releases == 3)
     }
 
-    @Test func aReleaseThatKeepsFailingIsGivenUpOn() async throws {
+    @Test func `a release that keeps failing is given up on`() async throws {
         let rig = makeEngineRig()
         rig.audio.releasesToRefuse = .max
 
@@ -275,7 +276,7 @@ func waitUntil(timeout: Double = 5, _ condition: @MainActor () -> Bool) async th
         #expect(rig.audio.releases == PlaybackManager.deactivationAttempts)
     }
 
-    @Test func playingAgainCancelsATryToReleaseTheSession() async throws {
+    @Test func `playing again cancels A try to release the session`() async throws {
         // Releasing the session after the listener has started something else would cut the
         // new audio off.
         let rig = makeEngineRig()
@@ -292,7 +293,7 @@ func waitUntil(timeout: Double = 5, _ condition: @MainActor () -> Bool) async th
         #expect(rig.audio.releases == releasesWhenPlayingResumed)
     }
 
-    @Test func aNewStopStartsTheTriesAfresh() async throws {
+    @Test func `a new stop starts the tries afresh`() async throws {
         let rig = makeEngineRig()
         rig.audio.releasesToRefuse = .max
         _ = rig.manager.perform(.stop)
@@ -305,7 +306,7 @@ func waitUntil(timeout: Double = 5, _ condition: @MainActor () -> Bool) async th
 
     // MARK: - Paused loads
 
-    @Test func aPausedLoadLeavesThePlayerPausedEvenIfItWasRunning() throws {
+    @Test func `a paused load leaves the player paused even if it was running`() throws {
         // AVPlayer keeps its rate when the item is replaced, so a paused load that arrived
         // while the player was running would otherwise start playing the new item.
         let rig = makeEngineRig()
@@ -322,7 +323,7 @@ func waitUntil(timeout: Double = 5, _ condition: @MainActor () -> Bool) async th
         #expect(!rig.manager.isPlayRequested)
     }
 
-    @Test func aPlayingLoadStartsThePlayer() throws {
+    @Test func `a playing load starts the player`() throws {
         let rig = makeEngineRig()
         let path = try rig.installAudio()
 
@@ -333,11 +334,11 @@ func waitUntil(timeout: Double = 5, _ condition: @MainActor () -> Bool) async th
         #expect(rig.manager.isPlayRequested)
     }
 
-    @Test func aPausedLoadFromIdleStaysPaused() throws {
+    @Test func `a paused load from idle stays paused`() throws {
         let rig = makeEngineRig()
 
-        _ = rig.manager.perform(
-            .load(session: 1, media: .local(localPath: try rig.installAudio()), startSecs: 0, autoplay: false),
+        _ = try rig.manager.perform(
+            .load(session: 1, media: .local(localPath: rig.installAudio()), startSecs: 0, autoplay: false),
         )
 
         #expect(!rig.manager.isPlayRequested)
@@ -345,7 +346,7 @@ func waitUntil(timeout: Double = 5, _ condition: @MainActor () -> Bool) async th
 
     // MARK: - Audio focus
 
-    @Test func aPausedLoadDoesNotClaimTheAudioSession() throws {
+    @Test func `a paused load does not claim the audio session`() throws {
         // A source swap that finishes while the listener has paused (and moved on to another
         // app's music) must not cut that audio off.
         let rig = makeEngineRig()
@@ -359,7 +360,7 @@ func waitUntil(timeout: Double = 5, _ condition: @MainActor () -> Bool) async th
         #expect(rig.audio.claims == 0)
     }
 
-    @Test func aLoadThatWillPlayClaimsTheAudioSession() throws {
+    @Test func `a load that will play claims the audio session`() throws {
         let rig = makeEngineRig()
         let path = try rig.installAudio()
 
@@ -371,7 +372,7 @@ func waitUntil(timeout: Double = 5, _ condition: @MainActor () -> Bool) async th
         #expect(rig.audio.claims == 1)
     }
 
-    @Test func playingAfterAPausedLoadClaimsTheAudioSessionThen() throws {
+    @Test func `playing after A paused load claims the audio session then`() throws {
         let rig = makeEngineRig()
         let path = try rig.installAudio()
         _ = rig.manager.perform(
@@ -385,7 +386,7 @@ func waitUntil(timeout: Double = 5, _ condition: @MainActor () -> Bool) async th
         #expect(rig.audio.claims == 1)
     }
 
-    @Test func pausingAndSeekingDoNotClaimTheAudioSession() throws {
+    @Test func `pausing and seeking do not claim the audio session`() throws {
         let rig = makeEngineRig()
         let path = try rig.installAudio()
         _ = rig.manager.perform(
@@ -398,7 +399,7 @@ func waitUntil(timeout: Double = 5, _ condition: @MainActor () -> Bool) async th
         #expect(rig.audio.claims == 0)
     }
 
-    @Test func aRefusedSessionFailsAPlayingLoadAndUnloadsTheItem() throws {
+    @Test func `a refused session fails A playing load and unloads the item`() throws {
         let rig = makeEngineRig()
         let path = try rig.installAudio()
         rig.audio.refuse = true
@@ -411,7 +412,7 @@ func waitUntil(timeout: Double = 5, _ condition: @MainActor () -> Bool) async th
         #expect(!rig.manager.hasLoadedItem)
     }
 
-    @Test func aRefusedSessionFailsPlayButKeepsTheLoadedItem() throws {
+    @Test func `a refused session fails play but keeps the loaded item`() throws {
         let rig = makeEngineRig()
         let path = try rig.installAudio()
         _ = rig.manager.perform(
@@ -426,7 +427,7 @@ func waitUntil(timeout: Double = 5, _ condition: @MainActor () -> Bool) async th
         #expect(rig.manager.hasLoadedItem)
     }
 
-    @Test func aSuccessfulLoadAfterAFailedOneWorks() throws {
+    @Test func `a successful load after A failed one works`() throws {
         // The core falls back to another source right after a failed load.
         let rig = makeEngineRig()
         let path = try rig.installAudio()
@@ -445,13 +446,13 @@ func waitUntil(timeout: Double = 5, _ condition: @MainActor () -> Bool) async th
 
     // MARK: - System notifications → core events
 
-    @Test func anInterruptionBeginningIsReportedAsResumable() {
+    @Test func `an interruption beginning is reported as resumable`() {
         let rig = makeEngineRig()
         postInterruption(.began)
         #expect(rig.log.events == [.interrupted(resumable: true)])
     }
 
-    @Test func anInterruptionEndingReportsWhetherTheSystemAllowsResuming() {
+    @Test func `an interruption ending reports whether the system allows resuming`() {
         let rig = makeEngineRig()
         postInterruption(.ended, options: [.shouldResume])
         postInterruption(.ended)
@@ -461,13 +462,13 @@ func waitUntil(timeout: Double = 5, _ condition: @MainActor () -> Bool) async th
         ])
     }
 
-    @Test func unpluggingHeadphonesIsAnInterruptionThatNeverResumes() {
+    @Test func `unplugging headphones is an interruption that never resumes`() {
         let rig = makeEngineRig()
         postRouteChange(.oldDeviceUnavailable)
         #expect(rig.log.events == [.interrupted(resumable: false)])
     }
 
-    @Test func otherRouteChangesAreNotReported() {
+    @Test func `other route changes are not reported`() {
         let rig = makeEngineRig()
         postRouteChange(.newDeviceAvailable)
         postRouteChange(.categoryChange)
@@ -475,7 +476,7 @@ func waitUntil(timeout: Double = 5, _ condition: @MainActor () -> Bool) async th
         #expect(rig.log.events.isEmpty)
     }
 
-    @Test func notificationsFromOtherObjectsAreIgnored() {
+    @Test func `notifications from other objects are ignored`() {
         let rig = makeEngineRig()
         NotificationCenter.default.post(
             name: AVAudioSession.interruptionNotification,
@@ -487,7 +488,7 @@ func waitUntil(timeout: Double = 5, _ condition: @MainActor () -> Bool) async th
 
     // MARK: - Session tagging
 
-    @Test func engineNewsCarriesTheSessionOfTheLoadThatProducedIt() async throws {
+    @Test func `engine news carries the session of the load that produced it`() async throws {
         let rig = makeEngineRig()
         let path = try rig.installAudio()
 
@@ -503,7 +504,7 @@ func waitUntil(timeout: Double = 5, _ condition: @MainActor () -> Bool) async th
         try await waitUntil { rig.log.events.contains(.playerDuration(session: 8, durationSecs: 1)) }
     }
 
-    @Test func aLoadReplacedBeforeItIsReadyReportsNothingForTheOldSession() async throws {
+    @Test func `a load replaced before it is ready reports nothing for the old session`() async throws {
         let rig = makeEngineRig()
         let path = try rig.installAudio()
 
@@ -517,7 +518,9 @@ func waitUntil(timeout: Double = 5, _ condition: @MainActor () -> Bool) async th
         try await waitUntil { rig.log.events.contains(.playerDuration(session: 2, durationSecs: 1)) }
 
         let stale = rig.log.events.filter {
-            if case let .playerDuration(session, _) = $0 { return session == 1 }
+            if case let .playerDuration(session, _) = $0 {
+                return session == 1
+            }
             return false
         }
         #expect(stale.isEmpty)

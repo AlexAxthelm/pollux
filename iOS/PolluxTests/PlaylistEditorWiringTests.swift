@@ -293,4 +293,20 @@ struct PlaylistEditorWiringTests {
         #expect(core.view.settings.episodeOrder.value == .pubDateDesc)
         #expect(core.view.settings.episodeOrder.isSet == false)
     }
+
+    @Test @MainActor func `a show's next episode is saved with the show and a reset clears it`() async throws {
+        let (core, db) = try makeCore()
+        try await waitFor { !core.view.library.loading }
+
+        core.update(.setSubscriptionSetting(subscriptionId: "s", change: .nextEpisode(.fromTheTop)))
+        try await waitFor {
+            guard case let .allSettings(saved) = try await db.execute(.loadAllSettings) else { return false }
+            return saved.contains { $0.scope == .subscription("s") && $0.json.contains("from_the_top") }
+        }
+        core.update(.setSubscriptionSetting(subscriptionId: "s", change: .nextEpisode(nil)))
+        try await waitFor {
+            guard case let .allSettings(saved) = try await db.execute(.loadAllSettings) else { return false }
+            return saved.contains { $0.scope == .subscription("s") && !$0.json.contains("from_the_top") }
+        }
+    }
 }
