@@ -133,6 +133,19 @@ pub struct PlaylistEditorView {
     pub preview: Option<PlaylistDetailView>,
     /// The playlist's own **Next episode** setting, as the draft has it.
     pub next_episode: NextEpisodeSettingView,
+    /// A choice of sources that would make a loop, waiting for the listener to say whether to add it
+    /// anyway (`ConfirmPlaylistLoop`) or not (`CancelPlaylistLoop`).
+    pub loop_prompt: Option<LoopPromptView>,
+}
+
+/// The question asked before a source makes a loop (ADR-0048).
+#[derive(Facet, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct LoopPromptView {
+    /// The question's words, ready to show: which sources already include this playlist and what
+    /// adding them does.
+    pub message: String,
+    /// The names of those playlists.
+    pub playlist_names: Vec<String>,
 }
 
 /// One choice setting at one level, as its page shows it (as `SettingValue` is for a number).

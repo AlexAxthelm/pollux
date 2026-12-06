@@ -11,8 +11,8 @@
 //! one, renaming, discarding, saving, and deleting a saved playlist; the sources (`choose_sources`
 //! and the rows below), the rules (`rules.rs`), the counts under each rule (`counts.rs`) and the
 //! preview (`preview.rs`), and the playlist's **Next episode** setting (saved with the playlist, as its
-//! own settings document). Not built: undo and redo, the other playlist settings, and the
-//! confirmation before a source makes a loop (ADR-0048).
+//! own settings document), and the confirmation before a source makes a loop (`loops.rs`, ADR-0048).
+//! Not built: undo and redo, and the other playlist settings.
 //!
 //! **Save** stores the playlist whole, and only when it has a name. When storage confirms, the
 //! saved list is updated, the editor closes, and what depends on playlists is counted again (the
@@ -70,6 +70,8 @@ pub struct PlaylistEditor {
     pub next_episode: Option<NextEpisode>,
     /// What the setting was when the editor opened.
     pub saved_next_episode: Option<NextEpisode>,
+    /// A choice of sources held until the listener says whether to make a loop (`loops.rs`).
+    pub pending_loop: Option<loops::PendingLoop>,
 }
 
 impl PlaylistEditor {
@@ -105,6 +107,7 @@ pub(crate) fn new_blank(model: &mut Model) -> Cmd {
         preview: None,
         next_episode: None,
         saved_next_episode: None,
+        pending_loop: None,
     });
     counts::after_edit(model)
 }
@@ -139,6 +142,7 @@ pub(crate) fn edit(model: &mut Model, playlist_id: &str) -> Cmd {
         preview: None,
         next_episode,
         saved_next_episode: next_episode,
+        pending_loop: None,
     });
     counts::after_edit(model)
 }
@@ -178,9 +182,27 @@ pub(crate) fn choose_sources(
     picker: SourcePicker,
     chosen: Vec<PlaylistSource>,
 ) -> Cmd {
+    // Playlists newly chosen that already include this one: the choice waits for the listener to
+    // say whether to make the loop (`loops.rs`).
+    let looping = loops::looping(model, picker, &chosen);
     let Some(editor) = draft_mut(model) else {
         return Command::done();
     };
+    if !looping.is_empty() {
+        editor.pending_loop = Some(loops::PendingLoop {
+            picker,
+            chosen,
+            looping,
+        });
+        return render();
+    }
+    editor.pending_loop = None;
+    apply_choice(editor, picker, chosen);
+    counts::after_edit(model)
+}
+
+/// Makes the draft's sources of `picker`'s kind exactly `chosen` (see `choose_sources`).
+fn apply_choice(editor: &mut PlaylistEditor, picker: SourcePicker, chosen: Vec<PlaylistSource>) {
     let own_id = editor.draft.id.clone();
     let wanted: Vec<PlaylistSource> = chosen
         .into_iter()
@@ -196,7 +218,6 @@ pub(crate) fn choose_sources(
         }
     }
     sources.extend(added.into_iter().map(PlaylistSourceEntry::new));
-    counts::after_edit(model)
 }
 
 /// Removes one entry from the Sources section.
@@ -398,6 +419,7 @@ pub(crate) fn view(model: &Model) -> Option<PlaylistEditorView> {
         sources_count: editor.counts.as_ref().map(|c| to_u32(c.from_sources)),
         rules: rules::views(&editor.draft.rules, editor.counts.as_ref()),
         preview: preview::view(model),
+        loop_prompt: loops::prompt(model),
         next_episode: {
             // A reset gives what the global setting says, so that is what an unset value shows.
             let follows = settings::resolve([&model.global_settings]).next_episode;
@@ -454,11 +476,14 @@ fn source_view(model: &Model, entry: &PlaylistSourceEntry) -> EditorSourceView {
 }
 
 pub(crate) mod counts;
+pub(crate) mod loops;
 pub(crate) mod preview;
 pub(crate) mod rules;
 
 #[cfg(test)]
 mod counts_tests;
+#[cfg(test)]
+mod loops_tests;
 #[cfg(test)]
 mod preview_tests;
 #[cfg(test)]

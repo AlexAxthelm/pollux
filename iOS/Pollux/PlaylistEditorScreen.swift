@@ -98,6 +98,25 @@ struct PlaylistEditorScreen: View {
                 Button("Keep editing", role: .cancel) {}
             }
         }
+        // A choice of sources that would make a loop waits here for the listener's answer
+        // (ADR-0048). Dismissing the question any other way counts as no.
+        .confirmationDialog(
+            "Make a loop?",
+            isPresented: Binding(
+                get: { editor?.loopPrompt != nil },
+                set: { shown in
+                    if !shown {
+                        core.update(.cancelPlaylistLoop)
+                    }
+                },
+            ),
+            titleVisibility: .visible,
+        ) {
+            Button("Add anyway") { core.update(.confirmPlaylistLoop) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(editor?.loopPrompt?.message ?? "")
+        }
         .onChange(of: name) { _, typed in
             core.update(.renamePlaylistDraft(typed))
         }

@@ -750,6 +750,8 @@ impl App for Pollux {
             Event::MovePlaylistSource { entry_id, to } => {
                 playlist_editor::move_source(model, &entry_id, to as usize)
             }
+            Event::ConfirmPlaylistLoop => playlist_editor::loops::confirm(model),
+            Event::CancelPlaylistLoop => playlist_editor::loops::cancel(model),
             Event::SetPlaylistDraftNextEpisode(value) => {
                 playlist_editor::set_next_episode(model, value)
             }
@@ -1622,6 +1624,10 @@ pub enum Event {
         entry_id: String,
         to: u32,
     },
+    /// The listener said to add the held choice of sources anyway, making the loop.
+    ConfirmPlaylistLoop,
+    /// The listener said not to: the held choice is dropped.
+    CancelPlaylistLoop,
     /// The listener chose the playlist's Next episode setting in the editor; `None` resets it to
     /// follow the global one. Saved with the playlist.
     SetPlaylistDraftNextEpisode(Option<crate::settings::NextEpisode>),

@@ -108,6 +108,31 @@ pub fn required_shows(playlists: &HashMap<String, Playlist>, root: &str) -> Requ
     RequiredShows::Only(shows)
 }
 
+/// Whether `from` includes `target`: `target` is one of its sources, or a source of a playlist it
+/// includes, and so on. A playlist is not taken to include itself, only to be included. Walks with
+/// a worklist, so a loop on the way ends it, and a playlist that does not exist includes nothing.
+pub fn includes_playlist(playlists: &HashMap<String, Playlist>, from: &str, target: &str) -> bool {
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut pending: Vec<&str> = vec![from];
+    while let Some(id) = pending.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let Some(playlist) = playlists.get(id) else {
+            continue;
+        };
+        for entry in &playlist.sources {
+            if let PlaylistSource::Playlist { id: included } = &entry.source {
+                if included == target {
+                    return true;
+                }
+                pending.push(included.as_str());
+            }
+        }
+    }
+    false
+}
+
 /// The shows to read so that every playlist in `playlists` can be resolved from one answer
 /// (the library's rows, ADR-0058): every show if any playlist has an All shows source, else the
 /// union of the shows they name. A playlist an included one points to is itself in the map, so

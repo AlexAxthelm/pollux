@@ -137,4 +137,39 @@ struct PlaylistEditorWiringTests {
         #expect(core.view.playlistEditor?.nextEpisode.value == .fromTheTop)
         #expect(core.view.playlistEditor?.dirty == false)
     }
+
+    @Test @MainActor func `a playlist including this one is asked about, and confirming saves the loop`() async throws {
+        let (core, db) = try makeCore()
+        try await waitFor { !core.view.library.loading }
+
+        // A is saved, then B, which includes A: no loop yet, so no question.
+        core.update(.newPlaylist)
+        core.update(.renamePlaylistDraft("A"))
+        core.update(.savePlaylistDraft)
+        try await waitFor { core.view.playlistEditor == nil }
+        let idA = try #require(try await stored(db).first { $0.name == "A" }?.id)
+
+        core.update(.newPlaylist)
+        core.update(.renamePlaylistDraft("B"))
+        core.update(.choosePlaylistSources(picker: .playlists, chosen: [.playlist(id: idA)]))
+        #expect(core.view.playlistEditor?.loopPrompt == nil)
+        core.update(.savePlaylistDraft)
+        try await waitFor { core.view.playlistEditor == nil }
+        let idB = try #require(try await stored(db).first { $0.name == "B" }?.id)
+
+        // Adding B to A would make a loop: the choice waits for an answer.
+        core.update(.editPlaylist(playlistId: idA))
+        core.update(.choosePlaylistSources(picker: .playlists, chosen: [.playlist(id: idB)]))
+        let prompt = try #require(core.view.playlistEditor?.loopPrompt)
+        #expect(prompt.playlistNames == ["B"])
+        #expect(core.view.playlistEditor?.sources.isEmpty == true)
+
+        core.update(.confirmPlaylistLoop)
+        #expect(core.view.playlistEditor?.loopPrompt == nil)
+        #expect(core.view.playlistEditor?.sources.map(\.targetId) == [idB])
+        core.update(.savePlaylistDraft)
+        try await waitFor { core.view.playlistEditor == nil }
+        let savedA = try #require(try await stored(db).first { $0.id == idA })
+        #expect(savedA.sources.map(\.source) == [.playlist(id: idB)])
+    }
 }
