@@ -9,7 +9,8 @@
 //!
 //! **Built so far:** a blank playlist (named, with Deduplicate on at the top), opening a saved
 //! one, renaming, discarding, saving, and deleting a saved playlist. Not built: editing sources and
-//! rules, undo and redo, the preview, the settings.
+//! rules, undo and redo, the preview, the settings, and the confirmation before a source makes a
+//! loop (ADR-0048).
 //!
 //! **Save** stores the playlist whole, and only when it has a name. When storage confirms, the
 //! saved list is updated, the editor closes, and what depends on playlists is counted again (the
@@ -20,11 +21,11 @@
 use crux_core::{render::render, Command};
 
 use crate::capabilities::storage::{StorageOperation, StorageResult};
-use crate::domain::{Playlist, PlaylistRule, PlaylistSource, PlaylistSourceEntry};
+use crate::domain::{Playlist, PlaylistRule, PlaylistSource, PlaylistSourceEntry, SourcePicker};
 use crate::effect::Effect;
 use crate::model::Model;
 use crate::playlists::{PlaylistNotice, PlaylistNoticeKind};
-use crate::view_model::PlaylistEditorView;
+use crate::view_model::{EditorSourceKind, EditorSourceView, PlaylistEditorView};
 use crate::Event;
 
 type Cmd = Command<Effect, Event>;
@@ -113,6 +114,72 @@ pub(crate) fn rename(model: &mut Model, name: String) -> Cmd {
     };
     editor.draft.name = name;
     editor.status = EditorStatus::Editing;
+    render()
+}
+
+/// The draft, if there is one that can be changed (none is being saved). Changing it takes it
+/// out of any failed state, so a message about the last save does not outlive the edit.
+fn draft_mut(model: &mut Model) -> Option<&mut PlaylistEditor> {
+    let editor = model
+        .playlist_editor
+        .as_mut()
+        .filter(|e| e.status != EditorStatus::Saving)?;
+    editor.status = EditorStatus::Editing;
+    Some(editor)
+}
+
+/// A picker was confirmed with `chosen` checked. The draft's sources of that picker's kind
+/// become exactly those: an entry whose source is still chosen stays as it is (with its id and
+/// place), one that is no longer chosen goes, and a source newly chosen is added at the end with
+/// an id of its own. The playlist itself is not offered as a source of itself: until the editor
+/// asks before a loop (ADR-0048) that is left out.
+pub(crate) fn choose_sources(
+    model: &mut Model,
+    picker: SourcePicker,
+    chosen: Vec<PlaylistSource>,
+) -> Cmd {
+    let Some(editor) = draft_mut(model) else {
+        return Command::done();
+    };
+    let own_id = editor.draft.id.clone();
+    let wanted: Vec<PlaylistSource> = chosen
+        .into_iter()
+        .filter(|s| picker.owns(s))
+        .filter(|s| !matches!(s, PlaylistSource::Playlist { id } if *id == own_id))
+        .collect();
+    let sources = &mut editor.draft.sources;
+    sources.retain(|e| !picker.owns(&e.source) || wanted.contains(&e.source));
+    let mut added: Vec<PlaylistSource> = Vec::new();
+    for source in wanted {
+        if !sources.iter().any(|e| e.source == source) && !added.contains(&source) {
+            added.push(source);
+        }
+    }
+    sources.extend(added.into_iter().map(PlaylistSourceEntry::new));
+    render()
+}
+
+/// Removes one entry from the Sources section.
+pub(crate) fn remove_source(model: &mut Model, entry_id: &str) -> Cmd {
+    let Some(editor) = draft_mut(model) else {
+        return Command::done();
+    };
+    editor.draft.sources.retain(|e| e.id != entry_id);
+    render()
+}
+
+/// Moves an entry so that it ends up at `to` (a place in the list as it is after the move,
+/// clamped to the end). The entry keeps its id.
+pub(crate) fn move_source(model: &mut Model, entry_id: &str, to: usize) -> Cmd {
+    let Some(editor) = draft_mut(model) else {
+        return Command::done();
+    };
+    let sources = &mut editor.draft.sources;
+    let Some(from) = sources.iter().position(|e| e.id == entry_id) else {
+        return Command::done();
+    };
+    let entry = sources.remove(from);
+    sources.insert(to.min(sources.len()), entry);
     render()
 }
 
@@ -253,7 +320,56 @@ pub(crate) fn view(model: &Model) -> Option<PlaylistEditorView> {
         can_save: editor.is_named() && !saving && editor.is_dirty(),
         saving,
         error: (editor.status == EditorStatus::Failed).then(|| COULDNT_SAVE.to_string()),
+        sources: editor
+            .draft
+            .sources
+            .iter()
+            .map(|entry| source_view(model, entry))
+            .collect(),
     })
+}
+
+fn source_view(model: &Model, entry: &PlaylistSourceEntry) -> EditorSourceView {
+    let (kind, target_id, title, missing) = match &entry.source {
+        PlaylistSource::AllShows => (
+            EditorSourceKind::AllShows,
+            String::new(),
+            "All shows".to_string(),
+            false,
+        ),
+        PlaylistSource::Subscription { id } => {
+            let show = model.subscriptions.iter().find(|s| s.id == *id);
+            (
+                EditorSourceKind::Show,
+                id.clone(),
+                show.map_or_else(|| "Unknown show".to_string(), |s| s.title.clone()),
+                show.is_none(),
+            )
+        }
+        PlaylistSource::Playlist { id } => {
+            let found = crate::playlists::find_playlist(model, id).map(|p| p.name.clone());
+            let name = found.clone().or_else(|| {
+                model
+                    .unreadable_playlists
+                    .iter()
+                    .find(|p| p.id == *id)
+                    .map(|p| p.name.clone())
+            });
+            (
+                EditorSourceKind::Playlist,
+                id.clone(),
+                name.unwrap_or_else(|| "Unknown playlist".to_string()),
+                found.is_none(),
+            )
+        }
+    };
+    EditorSourceView {
+        entry_id: entry.id.clone(),
+        kind,
+        target_id,
+        title,
+        missing,
+    }
 }
 
 #[cfg(test)]

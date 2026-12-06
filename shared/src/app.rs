@@ -11,7 +11,9 @@ use crate::capabilities::storage::{StorageOperation, StorageResult};
 use crate::defaults::{
     FAILURE_BACKOFF_SECS, MAX_RETRY_AFTER_SECS, RATE_LIMIT_BACKOFF_SECS, REFRESH_INTERVAL_HOURS,
 };
-use crate::domain::{DownloadStatus, Episode, EpisodeSortOrder, Subscription};
+use crate::domain::{
+    DownloadStatus, Episode, EpisodeSortOrder, PlaylistSource, SourcePicker, Subscription,
+};
 use crate::effect::Effect;
 use crate::feed_parser::{now_unix, parse_feed};
 use crate::html::strip_html_preview;
@@ -730,6 +732,15 @@ impl App for Pollux {
             Event::RenamePlaylistDraft(name) => playlist_editor::rename(model, name),
             Event::DiscardPlaylistDraft => playlist_editor::discard(model),
             Event::SavePlaylistDraft => playlist_editor::save(model),
+            Event::ChoosePlaylistSources { picker, chosen } => {
+                playlist_editor::choose_sources(model, picker, chosen)
+            }
+            Event::RemovePlaylistSource { entry_id } => {
+                playlist_editor::remove_source(model, &entry_id)
+            }
+            Event::MovePlaylistSource { entry_id, to } => {
+                playlist_editor::move_source(model, &entry_id, to as usize)
+            }
             Event::PlaylistSaved(result) => playlist_editor::on_saved(model, &result),
             Event::DeletePlaylist { playlist_id } => playlist_editor::delete(model, playlist_id),
             Event::PlaylistDeleted {
@@ -1559,6 +1570,21 @@ pub enum Event {
     DiscardPlaylistDraft,
     /// The listener pressed Save in the editor.
     SavePlaylistDraft,
+    /// A picker was confirmed with these sources checked: the draft's sources of that picker's
+    /// kind become exactly them (kept ones keep their place, new ones go at the end).
+    ChoosePlaylistSources {
+        picker: SourcePicker,
+        chosen: Vec<PlaylistSource>,
+    },
+    /// The listener removed a row from the Sources section.
+    RemovePlaylistSource {
+        entry_id: String,
+    },
+    /// The listener moved a row so it ends up at place `to` of the list (counting from zero).
+    MovePlaylistSource {
+        entry_id: String,
+        to: u32,
+    },
     /// Storage answered the save.
     PlaylistSaved(Box<StorageResult>),
     /// The listener confirmed deleting a saved playlist. Ignored for one that is not the user's.

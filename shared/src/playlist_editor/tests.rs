@@ -464,3 +464,295 @@ fn a_draft_of_the_deleted_playlist_goes_and_other_drafts_lose_it_as_a_source() {
     let draft = &model.playlist_editor.as_ref().expect("open").draft;
     assert_eq!(draft.sources.len(), 1);
 }
+
+// --- sources ---
+
+fn show_source(id: &str) -> PlaylistSource {
+    PlaylistSource::Subscription { id: id.to_string() }
+}
+
+fn playlist_source(id: &str) -> PlaylistSource {
+    PlaylistSource::Playlist { id: id.to_string() }
+}
+
+fn subscription(id: &str, title: &str) -> crate::domain::Subscription {
+    crate::domain::Subscription {
+        id: id.to_string(),
+        feed_url: format!("https://example.com/{id}.rss"),
+        title: title.to_string(),
+        artwork_url: None,
+        description: None,
+        last_refreshed: None,
+        created_at: 0,
+        etag: None,
+        last_modified: None,
+        last_refresh_error: None,
+        retry_after_until: None,
+    }
+}
+
+fn choose(model: &mut Model, picker: SourcePicker, chosen: Vec<PlaylistSource>) {
+    send(model, Event::ChoosePlaylistSources { picker, chosen });
+}
+
+fn targets(model: &Model) -> Vec<String> {
+    editor(model)
+        .sources
+        .iter()
+        .map(|s| {
+            if s.target_id.is_empty() {
+                s.title.clone()
+            } else {
+                s.target_id.clone()
+            }
+        })
+        .collect()
+}
+
+fn blank_with_shows() -> Model {
+    let mut model = model_with(vec![saved_playlist("q", "Q")]);
+    model.subscriptions = vec![subscription("a", "Alpha"), subscription("b", "Beta")];
+    send(&mut model, Event::NewPlaylist);
+    model
+}
+
+#[test]
+fn choosing_shows_adds_them_in_order_each_with_its_own_entry_id() {
+    let mut model = blank_with_shows();
+    choose(
+        &mut model,
+        SourcePicker::Shows,
+        vec![show_source("b"), PlaylistSource::AllShows, show_source("a")],
+    );
+    assert_eq!(targets(&model), ["b", "All shows", "a"]);
+    let ids: std::collections::HashSet<_> = editor(&model)
+        .sources
+        .iter()
+        .map(|s| s.entry_id.clone())
+        .collect();
+    assert_eq!(ids.len(), 3);
+    let view = editor(&model);
+    assert_eq!(view.sources[0].title, "Beta");
+    assert_eq!(view.sources[0].kind, EditorSourceKind::Show);
+    assert_eq!(view.sources[1].kind, EditorSourceKind::AllShows);
+    assert!(view.dirty);
+}
+
+#[test]
+fn choosing_again_keeps_what_stays_with_its_id_and_place_and_adds_the_new_at_the_end() {
+    let mut model = blank_with_shows();
+    choose(
+        &mut model,
+        SourcePicker::Shows,
+        vec![show_source("a"), show_source("b")],
+    );
+    let before = editor(&model).sources;
+    // Unchecking a, leaving b, and checking All shows.
+    choose(
+        &mut model,
+        SourcePicker::Shows,
+        vec![PlaylistSource::AllShows, show_source("b")],
+    );
+    let after = editor(&model).sources;
+    assert_eq!(targets(&model), ["b", "All shows"]);
+    assert_eq!(after[0].entry_id, before[1].entry_id, "b kept its entry");
+}
+
+#[test]
+fn each_picker_changes_only_its_own_kind_of_source() {
+    let mut model = blank_with_shows();
+    choose(&mut model, SourcePicker::Shows, vec![show_source("a")]);
+    choose(
+        &mut model,
+        SourcePicker::Playlists,
+        vec![playlist_source("q")],
+    );
+    assert_eq!(targets(&model), ["a", "q"]);
+    // Clearing the playlists leaves the shows.
+    choose(&mut model, SourcePicker::Playlists, vec![]);
+    assert_eq!(targets(&model), ["a"]);
+    // A choice that does not belong to the picker is ignored.
+    choose(
+        &mut model,
+        SourcePicker::Shows,
+        vec![show_source("a"), playlist_source("q")],
+    );
+    assert_eq!(targets(&model), ["a"]);
+}
+
+#[test]
+fn a_playlist_is_not_offered_to_itself() {
+    let mut model = blank_with_shows();
+    let own = editor(&model).playlist_id;
+    choose(
+        &mut model,
+        SourcePicker::Playlists,
+        vec![playlist_source(&own)],
+    );
+    assert!(editor(&model).sources.is_empty());
+}
+
+#[test]
+fn the_same_source_chosen_twice_in_one_choice_is_added_once() {
+    let mut model = blank_with_shows();
+    choose(
+        &mut model,
+        SourcePicker::Shows,
+        vec![show_source("a"), show_source("a")],
+    );
+    assert_eq!(targets(&model), ["a"]);
+}
+
+#[test]
+fn removing_a_source_drops_that_entry_only() {
+    let mut model = blank_with_shows();
+    choose(
+        &mut model,
+        SourcePicker::Shows,
+        vec![show_source("a"), show_source("b")],
+    );
+    let first = editor(&model).sources[0].entry_id.clone();
+    send(&mut model, Event::RemovePlaylistSource { entry_id: first });
+    assert_eq!(targets(&model), ["b"]);
+    send(
+        &mut model,
+        Event::RemovePlaylistSource {
+            entry_id: "nope".into(),
+        },
+    );
+    assert_eq!(targets(&model), ["b"]);
+}
+
+#[test]
+fn moving_a_source_puts_it_at_the_place_and_keeps_its_id() {
+    let mut model = blank_with_shows();
+    choose(
+        &mut model,
+        SourcePicker::Shows,
+        vec![show_source("a"), show_source("b"), PlaylistSource::AllShows],
+    );
+    let ids: Vec<String> = editor(&model)
+        .sources
+        .iter()
+        .map(|s| s.entry_id.clone())
+        .collect();
+    send(
+        &mut model,
+        Event::MovePlaylistSource {
+            entry_id: ids[0].clone(),
+            to: 2,
+        },
+    );
+    assert_eq!(targets(&model), ["b", "All shows", "a"]);
+    assert_eq!(editor(&model).sources[2].entry_id, ids[0]);
+    send(
+        &mut model,
+        Event::MovePlaylistSource {
+            entry_id: ids[0].clone(),
+            to: 0,
+        },
+    );
+    assert_eq!(targets(&model), ["a", "b", "All shows"]);
+    // Past the end is the end.
+    send(
+        &mut model,
+        Event::MovePlaylistSource {
+            entry_id: ids[0].clone(),
+            to: 99,
+        },
+    );
+    assert_eq!(targets(&model), ["b", "All shows", "a"]);
+}
+
+#[test]
+fn a_reorder_is_a_change_and_putting_it_back_is_not() {
+    let mut model = model_with(vec![saved_playlist("p", "Mix")]);
+    let mut two = model.playlists[0].clone();
+    two.sources.push(PlaylistSourceEntry::new(show_source("a")));
+    model.playlists[0] = two;
+    send(
+        &mut model,
+        Event::EditPlaylist {
+            playlist_id: "p".into(),
+        },
+    );
+    let first = editor(&model).sources[0].entry_id.clone();
+    send(
+        &mut model,
+        Event::MovePlaylistSource {
+            entry_id: first.clone(),
+            to: 1,
+        },
+    );
+    assert!(editor(&model).dirty);
+    send(
+        &mut model,
+        Event::MovePlaylistSource {
+            entry_id: first,
+            to: 0,
+        },
+    );
+    assert!(!editor(&model).dirty);
+}
+
+#[test]
+fn a_source_that_has_gone_stays_as_a_row_marked_missing() {
+    let mut model = blank_with_shows();
+    choose(&mut model, SourcePicker::Shows, vec![show_source("a")]);
+    choose(
+        &mut model,
+        SourcePicker::Playlists,
+        vec![playlist_source("q")],
+    );
+    model.subscriptions.clear();
+    model.playlists.clear();
+    let view = editor(&model);
+    assert!(view.sources.iter().all(|s| s.missing));
+    assert_eq!(view.sources[0].title, "Unknown show");
+    assert_eq!(view.sources[1].title, "Unknown playlist");
+}
+
+#[test]
+fn a_convenience_playlist_can_be_a_source_and_is_named() {
+    let mut model = blank_with_shows();
+    choose(
+        &mut model,
+        SourcePicker::Playlists,
+        vec![playlist_source("system:in-progress")],
+    );
+    let view = editor(&model);
+    assert_eq!(view.sources[0].title, "In progress");
+    assert!(!view.sources[0].missing);
+}
+
+#[test]
+fn sources_cannot_change_while_a_save_is_out_and_are_saved_with_the_playlist() {
+    let mut model = blank_with_shows();
+    send(&mut model, Event::RenamePlaylistDraft("Mix".into()));
+    choose(
+        &mut model,
+        SourcePicker::Shows,
+        vec![show_source("a"), show_source("b")],
+    );
+    let effects = send(&mut model, Event::SavePlaylistDraft);
+    let stored = saves(&effects);
+    assert_eq!(stored[0].sources.len(), 2);
+    choose(&mut model, SourcePicker::Shows, vec![]);
+    assert_eq!(editor(&model).sources.len(), 2);
+    saved_ok(&mut model);
+    assert_eq!(model.playlists.last().expect("saved").sources.len(), 2);
+}
+
+#[test]
+fn an_edit_clears_the_message_about_a_failed_save() {
+    let mut model = blank_with_shows();
+    send(&mut model, Event::RenamePlaylistDraft("Mix".into()));
+    send(&mut model, Event::SavePlaylistDraft);
+    send(
+        &mut model,
+        Event::PlaylistSaved(Box::new(StorageResult::Error("x".into()))),
+    );
+    assert!(editor(&model).error.is_some());
+    choose(&mut model, SourcePicker::Shows, vec![show_source("a")]);
+    assert!(editor(&model).error.is_none());
+}

@@ -59,6 +59,25 @@ pub enum PlaylistSource {
     AllShows,
 }
 
+/// Which of the editor's two pickers a choice of sources came from. Each owns the entries of
+/// its own kind: the shows picker the shows and All shows, the playlists picker the playlists.
+#[derive(Facet, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+pub enum SourcePicker {
+    Shows,
+    Playlists,
+}
+
+impl SourcePicker {
+    /// Whether `source` is one this picker chooses.
+    pub fn owns(self, source: &PlaylistSource) -> bool {
+        match source {
+            PlaylistSource::Subscription { .. } | PlaylistSource::AllShows => self == Self::Shows,
+            PlaylistSource::Playlist { .. } => self == Self::Playlists,
+        }
+    }
+}
+
 /// Whether a filter keeps what it matches or removes it (ADR-0043).
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Polarity {

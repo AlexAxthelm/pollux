@@ -121,6 +121,32 @@ pub struct PlaylistEditorView {
     pub saving: bool,
     /// Why the last save did not work, in words ready to show.
     pub error: Option<String>,
+    /// The Sources section, in order.
+    pub sources: Vec<EditorSourceView>,
+}
+
+/// One row of the editor's Sources section.
+#[derive(Facet, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct EditorSourceView {
+    /// The entry's own id, which the shell sends back to remove or move it.
+    pub entry_id: String,
+    pub kind: EditorSourceKind,
+    /// The show's or playlist's id; empty for All shows. The pickers use these to pre-check what
+    /// is already a source.
+    pub target_id: String,
+    /// What the row says: the show's or playlist's name, or "All shows".
+    pub title: String,
+    /// The show or playlist is no longer there (unsubscribed, deleted, or one this build cannot
+    /// read). The row is kept so it can be removed.
+    pub missing: bool,
+}
+
+#[derive(Facet, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+pub enum EditorSourceKind {
+    Show,
+    Playlist,
+    AllShows,
 }
 
 /// A playlist that could not be started, and why, in words ready to show.
