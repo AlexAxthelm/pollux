@@ -1,15 +1,16 @@
 ---
 type: decision
-status: accepted
+status: superseded
 feature:
   - "[[player-progress]]"
   - "[[playlists]]"
 related:
   - "[[US-0139 Auto play next episode]]"
+  - "[[ADR-0059 A show moves on through its implicit playlist, played episodes included]]"
 ---
 # No auto-advance until playlists exist
 
-*Partly replaced by [[ADR-0049 Playback moves on to whatever follows the finished episode in the re-resolved playlist]]: an episode played from a playlist now moves on when it ends. Playing from a show now advances too, down the show's list in its Episode order ([[ADR-0028 A subscription is an implicit single-feed playlist]]), so nothing of this remains in effect. It still needs a superseding ADR, which is for the user to accept.* #needs-decision
+*Superseded by [[ADR-0059 A show moves on through its implicit playlist, played episodes included]] (a draft): playback now moves on from a show as well as from a playlist ([[ADR-0049 Playback moves on to whatever follows the finished episode in the re-resolved playlist]]).*
 
 ## Context
 
