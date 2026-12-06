@@ -326,6 +326,7 @@ pub(crate) fn view(model: &Model) -> Option<PlaylistEditorView> {
             .iter()
             .map(|entry| source_view(model, entry))
             .collect(),
+        rules: rules::views(&editor.draft.rules),
     })
 }
 
@@ -372,5 +373,9 @@ fn source_view(model: &Model, entry: &PlaylistSourceEntry) -> EditorSourceView {
     }
 }
 
+pub(crate) mod rules;
+
+#[cfg(test)]
+mod rules_tests;
 #[cfg(test)]
 mod tests;

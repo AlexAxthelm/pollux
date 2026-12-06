@@ -106,7 +106,7 @@ pub struct LibraryView {
 
 /// The playlist editor as the screen shows it (`playlists-editor`). Present while a draft is
 /// open.
-#[derive(Facet, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[derive(Facet, Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct PlaylistEditorView {
     pub playlist_id: String,
     /// The playlist has never been saved.
@@ -123,6 +123,17 @@ pub struct PlaylistEditorView {
     pub error: Option<String>,
     /// The Sources section, in order.
     pub sources: Vec<EditorSourceView>,
+    /// The Rules section, top to bottom.
+    pub rules: Vec<EditorRuleView>,
+}
+
+/// One row of the editor's Rules section.
+#[derive(Facet, Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct EditorRuleView {
+    /// The rule with its values. The shell edits it and sends it back whole (`SetPlaylistRule`).
+    pub rule: crate::domain::PlaylistRule,
+    /// What the rule does, in words ready to show.
+    pub summary: String,
 }
 
 /// One row of the editor's Sources section.

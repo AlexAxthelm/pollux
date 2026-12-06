@@ -12,7 +12,8 @@ use crate::defaults::{
     FAILURE_BACKOFF_SECS, MAX_RETRY_AFTER_SECS, RATE_LIMIT_BACKOFF_SECS, REFRESH_INTERVAL_HOURS,
 };
 use crate::domain::{
-    DownloadStatus, Episode, EpisodeSortOrder, PlaylistSource, SourcePicker, Subscription,
+    DownloadStatus, Episode, EpisodeSortOrder, PlaylistRule, PlaylistSource, RuleKind,
+    SourcePicker, Subscription,
 };
 use crate::effect::Effect;
 use crate::feed_parser::{now_unix, parse_feed};
@@ -740,6 +741,16 @@ impl App for Pollux {
             }
             Event::MovePlaylistSource { entry_id, to } => {
                 playlist_editor::move_source(model, &entry_id, to as usize)
+            }
+            Event::AddPlaylistRule { kind } => playlist_editor::rules::add(model, kind),
+            Event::RemovePlaylistRule { index } => {
+                playlist_editor::rules::remove(model, index as usize)
+            }
+            Event::MovePlaylistRule { index, to } => {
+                playlist_editor::rules::move_to(model, index as usize, to as usize)
+            }
+            Event::SetPlaylistRule { index, rule } => {
+                playlist_editor::rules::set(model, index as usize, rule)
             }
             Event::PlaylistSaved(result) => playlist_editor::on_saved(model, &result),
             Event::DeletePlaylist { playlist_id } => playlist_editor::delete(model, playlist_id),
@@ -1584,6 +1595,24 @@ pub enum Event {
     MovePlaylistSource {
         entry_id: String,
         to: u32,
+    },
+    /// The listener added a rule of this kind at the bottom of the Rules section.
+    AddPlaylistRule {
+        kind: RuleKind,
+    },
+    /// The listener removed the rule at this place (counting from zero).
+    RemovePlaylistRule {
+        index: u32,
+    },
+    /// The listener moved the rule at `index` so it ends up at place `to`.
+    MovePlaylistRule {
+        index: u32,
+        to: u32,
+    },
+    /// The listener changed the values of the rule at `index`; the rule keeps its kind.
+    SetPlaylistRule {
+        index: u32,
+        rule: PlaylistRule,
     },
     /// Storage answered the save.
     PlaylistSaved(Box<StorageResult>),

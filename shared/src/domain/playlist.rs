@@ -79,20 +79,23 @@ impl SourcePicker {
 }
 
 /// Whether a filter keeps what it matches or removes it (ADR-0043).
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Facet, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
 pub enum Polarity {
     Include,
     Exclude,
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Facet, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
 pub enum SortDirection {
     Asc,
     Desc,
 }
 
 /// Which end of a source's release dates "N per source" counts from.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Facet, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
 pub enum AgeEnd {
     Newest,
     Oldest,
@@ -101,7 +104,8 @@ pub enum AgeEnd {
 /// The statuses the Playback status filter offers. Not the stored `PlaybackStatus`:
 /// these overlap, because **not played** means not marked played, started or not, and
 /// **in progress** is derived (not played, with the position not at the start).
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Facet, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
 pub enum PlaylistStatus {
     NotPlayed,
     InProgress,
@@ -110,7 +114,8 @@ pub enum PlaylistStatus {
 
 /// One row of the rule stack. Each rule is applied to the list the rules above it left
 /// (ADR-0047).
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Facet, Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[repr(C)]
 pub enum PlaylistRule {
     /// Keeps the first occurrence of each episode, in the order the list has at this
     /// point. No polarity: it is on or off.
@@ -143,6 +148,65 @@ pub enum PlaylistRule {
     /// Groups episodes in the order of the Sources section; shows from All shows follow
     /// the library's order.
     SortBySource,
+}
+
+/// The kinds of rule the editor can add. Each is added with a starting value that the listener
+/// then edits (`SetPlaylistRule`).
+#[derive(Facet, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+pub enum RuleKind {
+    Deduplicate,
+    FirstN,
+    NPerSource,
+    PlaybackStatus,
+    Title,
+    SortByAge,
+    SortBySource,
+}
+
+impl RuleKind {
+    /// The rule as first added: the most common setting of its kind.
+    pub fn starting_rule(self) -> PlaylistRule {
+        match self {
+            Self::Deduplicate => PlaylistRule::Deduplicate,
+            Self::FirstN => PlaylistRule::FirstN {
+                count: 20,
+                polarity: Polarity::Include,
+            },
+            Self::NPerSource => PlaylistRule::NPerSource {
+                count: 1,
+                direction: AgeEnd::Newest,
+                polarity: Polarity::Include,
+            },
+            Self::PlaybackStatus => PlaylistRule::PlaybackStatus {
+                statuses: vec![PlaylistStatus::NotPlayed],
+                polarity: Polarity::Include,
+            },
+            Self::Title => PlaylistRule::Title {
+                text: String::new(),
+                case_sensitive: false,
+                polarity: Polarity::Include,
+            },
+            Self::SortByAge => PlaylistRule::SortByAge {
+                direction: SortDirection::Desc,
+            },
+            Self::SortBySource => PlaylistRule::SortBySource,
+        }
+    }
+}
+
+impl PlaylistRule {
+    pub fn kind(&self) -> RuleKind {
+        match self {
+            Self::Deduplicate => RuleKind::Deduplicate,
+            Self::FirstN { .. } => RuleKind::FirstN,
+            Self::NPerSource { .. } => RuleKind::NPerSource,
+            Self::PlaybackStatus { .. } => RuleKind::PlaybackStatus,
+            Self::Title { .. } => RuleKind::Title,
+            Self::SortByAge { .. } => RuleKind::SortByAge,
+            Self::SortBySource => RuleKind::SortBySource,
+        }
+    }
 }
 
 /// A playlist as the shell stores it: the name and the sources as typed values, the rules
