@@ -123,6 +123,9 @@ pub struct PlaylistEditorView {
     pub error: Option<String>,
     /// The Sources section, in order.
     pub sources: Vec<EditorSourceView>,
+    /// How many episodes the sources give before any rule, when worked out for the draft as it
+    /// is now (`None` while it is being worked out, or if it could not be).
+    pub sources_count: Option<u32>,
     /// The Rules section, top to bottom.
     pub rules: Vec<EditorRuleView>,
 }
@@ -134,6 +137,8 @@ pub struct EditorRuleView {
     pub rule: crate::domain::PlaylistRule,
     /// What the rule does, in words ready to show.
     pub summary: String,
+    /// How many episodes are left after this rule, as for `sources_count`.
+    pub count: Option<u32>,
 }
 
 /// One row of the editor's Sources section.

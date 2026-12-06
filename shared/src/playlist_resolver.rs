@@ -264,6 +264,7 @@ pub fn resolve_anchored_with_bound<'a>(
         path: Vec::new(),
         anchor,
         descent: Vec::new(),
+        trace: None,
     };
     let items = walk.playlist(playlist)?;
     Ok(items
@@ -279,6 +280,36 @@ pub fn resolve_anchored_with_bound<'a>(
             }
         })
         .collect())
+}
+
+/// How many episodes a playlist's list holds at each step of its own rule stack: what the
+/// sources give, and what is left after each rule in turn (the editor's "→ 37 episodes").
+/// Counted per occurrence, as the list would play, and for the playlist itself: the stacks of
+/// the playlists it includes are not shown, only what they contribute.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RuleCounts {
+    pub from_sources: usize,
+    pub after_rule: Vec<usize>,
+}
+
+/// Resolves `playlist_id` as [`resolve`] does and reports the count at each step of its rules.
+/// The count after the last rule is the length of the list `resolve` returns.
+pub fn trace_counts(library: &Library, playlist_id: &str) -> Result<RuleCounts, ResolveError> {
+    let playlist = library
+        .playlists
+        .get(playlist_id)
+        .ok_or(ResolveError::PlaylistNotFound)?;
+    let mut walk = Walk {
+        library,
+        bound: WORK_BOUND,
+        work: 0,
+        path: Vec::new(),
+        anchor: None,
+        descent: Vec::new(),
+        trace: Some(RuleCounts::default()),
+    };
+    walk.playlist(playlist)?;
+    Ok(walk.trace.take().unwrap_or_default())
 }
 
 /// Which source an episode came through, as the per-source rules see it: the index in
@@ -309,6 +340,9 @@ struct Walk<'a, 'b> {
     /// the playlist and the entry that included the next one. The same shape as the first
     /// steps of a route, so it can be compared with an anchor's.
     descent: Vec<RouteStepRef<'a>>,
+    /// Filled while resolving when the counts of the root playlist's stack are wanted
+    /// (`trace_counts`).
+    trace: Option<RuleCounts>,
 }
 
 impl<'a> Walk<'a, '_> {
@@ -420,12 +454,19 @@ impl<'a> Walk<'a, '_> {
             })
         });
 
+        let is_root = self.path.len() == 1;
+        if let (true, Some(trace)) = (is_root, self.trace.as_mut()) {
+            trace.from_sources = items.len();
+        }
         for rule in &playlist.rules {
             // Each rule is a pass over the list, so it costs about the list's length (at
             // least 1, so a stack of rules on an empty list still counts). A sort really
             // costs n log n; this is a guard against a runaway, not a profile (ADR-0053).
             self.charge(items.len().max(1))?;
             apply_rule(rule, &mut items, here.as_ref());
+            if let (true, Some(trace)) = (is_root, self.trace.as_mut()) {
+                trace.after_rule.push(items.len());
+            }
         }
 
         self.path.pop();
@@ -1966,5 +2007,66 @@ mod tests {
         );
         assert_eq!(ids(resolve(&lib, "p")), ["a2", "b1", "a1"]);
         assert_eq!(lib.episodes["a"].len(), 2);
+    }
+
+    #[test]
+    fn the_trace_counts_what_the_sources_give_and_what_is_left_after_each_rule() {
+        let inner = playlist(
+            "inner",
+            vec![show("b")],
+            vec![PlaylistRule::FirstN {
+                count: 1,
+                polarity: Polarity::Include,
+            }],
+        );
+        let outer = playlist(
+            "outer",
+            vec![show("a"), included("inner")],
+            vec![
+                PlaylistRule::Deduplicate,
+                PlaylistRule::FirstN {
+                    count: 2,
+                    polarity: Polarity::Include,
+                },
+                PlaylistRule::FirstN {
+                    count: 1,
+                    polarity: Polarity::Exclude,
+                },
+            ],
+        );
+        let lib = library(
+            vec![inner, outer],
+            &[
+                (
+                    "a",
+                    vec![
+                        episode("a1", "a", Some(3)),
+                        episode("a2", "a", Some(2)),
+                        episode("a3", "a", Some(1)),
+                    ],
+                ),
+                (
+                    "b",
+                    vec![episode("b1", "b", Some(9)), episode("b2", "b", Some(8))],
+                ),
+            ],
+        );
+        let counts = trace_counts(&lib, "outer").expect("resolves");
+        // Three from a, one from inner (its own first-1 rule is not shown), then 2, then 1.
+        assert_eq!(counts.from_sources, 4);
+        assert_eq!(counts.after_rule, vec![4, 2, 1]);
+        assert_eq!(
+            counts.after_rule.last().copied(),
+            Some(resolve(&lib, "outer").expect("resolves").len())
+        );
+    }
+
+    #[test]
+    fn the_trace_of_a_playlist_that_is_not_there_fails() {
+        let lib = library(vec![], &[]);
+        assert_eq!(
+            trace_counts(&lib, "nope"),
+            Err(ResolveError::PlaylistNotFound)
+        );
     }
 }

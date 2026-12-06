@@ -42,12 +42,21 @@ pub enum EditorStatus {
     Failed,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct PlaylistEditor {
     pub draft: Playlist,
     /// The playlist as last saved, or `None` for one that has never been saved.
     pub saved: Option<Playlist>,
     pub status: EditorStatus,
+    /// How many episodes the draft's list holds after its sources and after each rule, when
+    /// worked out for the draft as it is now (`counts.rs`).
+    pub counts: Option<crate::playlist_resolver::RuleCounts>,
+    /// The latest request for counts. An answer to any other is dropped.
+    pub counts_seq: u32,
+    /// The episodes read for the counts, kept while the editor is open.
+    pub held: Option<counts::HeldEpisodes>,
+    /// The shows the episodes being read will cover.
+    pub pending_shows: Option<crate::playlist_resolver::RequiredShows>,
 }
 
 impl PlaylistEditor {
@@ -76,8 +85,12 @@ pub(crate) fn new_blank(model: &mut Model) -> Cmd {
         },
         saved: None,
         status: EditorStatus::Editing,
+        counts: None,
+        counts_seq: 0,
+        held: None,
+        pending_shows: None,
     });
-    render()
+    counts::after_edit(model)
 }
 
 /// Opens a saved playlist for editing. Nothing happens for one that cannot be edited: a
@@ -99,8 +112,12 @@ pub(crate) fn edit(model: &mut Model, playlist_id: &str) -> Cmd {
         draft: playlist.clone(),
         saved: Some(playlist),
         status: EditorStatus::Editing,
+        counts: None,
+        counts_seq: 0,
+        held: None,
+        pending_shows: None,
     });
-    render()
+    counts::after_edit(model)
 }
 
 /// Gives the draft the name as typed. It is trimmed when saved.
@@ -156,7 +173,7 @@ pub(crate) fn choose_sources(
         }
     }
     sources.extend(added.into_iter().map(PlaylistSourceEntry::new));
-    render()
+    counts::after_edit(model)
 }
 
 /// Removes one entry from the Sources section.
@@ -165,7 +182,7 @@ pub(crate) fn remove_source(model: &mut Model, entry_id: &str) -> Cmd {
         return Command::done();
     };
     editor.draft.sources.retain(|e| e.id != entry_id);
-    render()
+    counts::after_edit(model)
 }
 
 /// Moves an entry so that it ends up at `to` (a place in the list as it is after the move,
@@ -180,7 +197,7 @@ pub(crate) fn move_source(model: &mut Model, entry_id: &str, to: usize) -> Cmd {
     };
     let entry = sources.remove(from);
     sources.insert(to.min(sources.len()), entry);
-    render()
+    counts::after_edit(model)
 }
 
 /// Closes the editor and drops the draft. Refused while a save is out.
@@ -302,6 +319,10 @@ pub(crate) fn on_deleted(model: &mut Model, playlist_id: &str, result: &StorageR
         .and(render())
 }
 
+fn to_u32(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
+}
+
 fn is_saving(model: &Model) -> bool {
     model
         .playlist_editor
@@ -326,7 +347,8 @@ pub(crate) fn view(model: &Model) -> Option<PlaylistEditorView> {
             .iter()
             .map(|entry| source_view(model, entry))
             .collect(),
-        rules: rules::views(&editor.draft.rules),
+        sources_count: editor.counts.as_ref().map(|c| to_u32(c.from_sources)),
+        rules: rules::views(&editor.draft.rules, editor.counts.as_ref()),
     })
 }
 
@@ -373,8 +395,11 @@ fn source_view(model: &Model, entry: &PlaylistSourceEntry) -> EditorSourceView {
     }
 }
 
+pub(crate) mod counts;
 pub(crate) mod rules;
 
+#[cfg(test)]
+mod counts_tests;
 #[cfg(test)]
 mod rules_tests;
 #[cfg(test)]

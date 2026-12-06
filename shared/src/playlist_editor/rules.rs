@@ -3,11 +3,12 @@
 //! bottom ([[ADR-0047]]), so a rule is named by its place in it. The core says in words what each
 //! rule does (`summary`), so every shell reads the stack the same way.
 
-use crux_core::{render::render, Command};
+use crux_core::Command;
 
-use super::{draft_mut, Cmd};
+use super::{counts, draft_mut, to_u32, Cmd};
 use crate::domain::{AgeEnd, PlaylistRule, PlaylistStatus, Polarity, RuleKind, SortDirection};
 use crate::model::Model;
+use crate::playlist_resolver::RuleCounts;
 use crate::view_model::EditorRuleView;
 
 /// Adds a rule of `kind` at the bottom with its starting values. A playlist has at most one
@@ -26,7 +27,7 @@ pub(crate) fn add(model: &mut Model, kind: RuleKind) -> Cmd {
         return Command::done();
     }
     editor.draft.rules.push(kind.starting_rule());
-    render()
+    counts::after_edit(model)
 }
 
 /// Removes the rule at `index`.
@@ -38,7 +39,7 @@ pub(crate) fn remove(model: &mut Model, index: usize) -> Cmd {
         return Command::done();
     }
     editor.draft.rules.remove(index);
-    render()
+    counts::after_edit(model)
 }
 
 /// Moves the rule at `index` so that it ends up at `to` (clamped to the end).
@@ -52,7 +53,7 @@ pub(crate) fn move_to(model: &mut Model, index: usize, to: usize) -> Cmd {
     }
     let rule = rules.remove(index);
     rules.insert(to.min(rules.len()), rule);
-    render()
+    counts::after_edit(model)
 }
 
 /// Replaces the values of the rule at `index`. A rule keeps its kind (to change the kind, remove
@@ -68,7 +69,7 @@ pub(crate) fn set(model: &mut Model, index: usize, rule: PlaylistRule) -> Cmd {
         return Command::done();
     }
     *current = clean(rule);
-    render()
+    counts::after_edit(model)
 }
 
 fn clean(rule: PlaylistRule) -> PlaylistRule {
@@ -90,12 +91,16 @@ fn clean(rule: PlaylistRule) -> PlaylistRule {
     }
 }
 
-pub(super) fn views(rules: &[PlaylistRule]) -> Vec<EditorRuleView> {
+pub(super) fn views(rules: &[PlaylistRule], counts: Option<&RuleCounts>) -> Vec<EditorRuleView> {
     rules
         .iter()
-        .map(|rule| EditorRuleView {
+        .enumerate()
+        .map(|(index, rule)| EditorRuleView {
             rule: rule.clone(),
             summary: summary(rule),
+            count: counts
+                .and_then(|c| c.after_rule.get(index))
+                .map(|n| to_u32(*n)),
         })
         .collect()
 }

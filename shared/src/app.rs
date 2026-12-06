@@ -752,6 +752,9 @@ impl App for Pollux {
             Event::SetPlaylistRule { index, rule } => {
                 playlist_editor::rules::set(model, index as usize, rule)
             }
+            Event::PlaylistEditorEpisodesRead { seq, result } => {
+                playlist_editor::counts::on_episodes_read(model, seq, *result)
+            }
             Event::PlaylistSaved(result) => playlist_editor::on_saved(model, &result),
             Event::DeletePlaylist { playlist_id } => playlist_editor::delete(model, playlist_id),
             Event::PlaylistDeleted {
@@ -1613,6 +1616,11 @@ pub enum Event {
     SetPlaylistRule {
         index: u32,
         rule: PlaylistRule,
+    },
+    /// The episodes for the editor's counts were read (`seq` names the request).
+    PlaylistEditorEpisodesRead {
+        seq: u32,
+        result: Box<StorageResult>,
     },
     /// Storage answered the save.
     PlaylistSaved(Box<StorageResult>),
