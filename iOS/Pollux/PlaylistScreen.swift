@@ -227,7 +227,8 @@ struct PlaylistEpisodeRow: View {
     /// This episode is the one playing from this playlist (playing or paused).
     let isCurrent: Bool
     let isPlaying: Bool
-    let onPlay: () -> Void
+    /// Starts or pauses the episode. `nil` for a row that is not playable (the editor's preview).
+    let onPlay: (() -> Void)?
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
@@ -245,12 +246,14 @@ struct PlaylistEpisodeRow: View {
                 statusLine
             }
             Spacer(minLength: 8)
-            Button(action: onPlay) {
-                Image(systemName: isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                    .font(.title2)
+            if let onPlay {
+                Button(action: onPlay) {
+                    Image(systemName: isPlaying ? "pause.circle.fill" : "play.circle.fill")
+                        .font(.title2)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(isPlaying ? "Pause" : "Play")
             }
-            .buttonStyle(.borderless)
-            .accessibilityLabel(isPlaying ? "Pause" : "Play")
         }
         .padding(.vertical, 4)
         .accessibilityElement(children: .contain)

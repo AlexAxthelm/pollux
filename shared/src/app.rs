@@ -752,6 +752,14 @@ impl App for Pollux {
             Event::SetPlaylistRule { index, rule } => {
                 playlist_editor::rules::set(model, index as usize, rule)
             }
+            Event::ShowPlaylistPreview => playlist_editor::preview::show(model),
+            Event::HidePlaylistPreview => playlist_editor::preview::hide(model),
+            Event::PlaylistPreviewRowsNeeded { from, to } => {
+                playlist_editor::preview::rows_needed(model, from, to)
+            }
+            Event::PlaylistPreviewRowsFetched { seq, batch, result } => {
+                playlist_editor::preview::on_rows_fetched(model, seq, batch, *result)
+            }
             Event::PlaylistEditorEpisodesRead { seq, result } => {
                 playlist_editor::counts::on_episodes_read(model, seq, *result)
             }
@@ -1616,6 +1624,21 @@ pub enum Event {
     SetPlaylistRule {
         index: u32,
         rule: PlaylistRule,
+    },
+    /// The editor's preview is on screen: resolve the draft's list for it.
+    ShowPlaylistPreview,
+    /// The preview has left the screen.
+    HidePlaylistPreview,
+    /// The shell is scrolling towards rows `from..to` of the preview.
+    PlaylistPreviewRowsNeeded {
+        from: u32,
+        to: u32,
+    },
+    /// A batch of the preview's rows was read.
+    PlaylistPreviewRowsFetched {
+        seq: u32,
+        batch: u32,
+        result: Box<StorageResult>,
     },
     /// The episodes for the editor's counts were read (`seq` names the request).
     PlaylistEditorEpisodesRead {

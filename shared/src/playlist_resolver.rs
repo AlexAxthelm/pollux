@@ -267,7 +267,11 @@ pub fn resolve_anchored_with_bound<'a>(
         trace: None,
     };
     let items = walk.playlist(playlist)?;
-    Ok(items
+    Ok(occurrences(items))
+}
+
+fn occurrences(items: Vec<Item<'_>>) -> Vec<Occurrence<'_>> {
+    items
         .into_iter()
         .map(|item| {
             // Routes are built innermost first, since each level adds its step at the end;
@@ -279,7 +283,7 @@ pub fn resolve_anchored_with_bound<'a>(
                 route,
             }
         })
-        .collect())
+        .collect()
 }
 
 /// How many episodes a playlist's list holds at each step of its own rule stack: what the
@@ -292,9 +296,21 @@ pub struct RuleCounts {
     pub after_rule: Vec<usize>,
 }
 
-/// Resolves `playlist_id` as [`resolve`] does and reports the count at each step of its rules.
-/// The count after the last rule is the length of the list `resolve` returns.
-pub fn trace_counts(library: &Library, playlist_id: &str) -> Result<RuleCounts, ResolveError> {
+/// What [`trace`] returns: the counts, and the resolved list when it was asked for.
+#[derive(Debug)]
+pub struct Traced<'a> {
+    pub counts: RuleCounts,
+    pub list: Option<Vec<Occurrence<'a>>>,
+}
+
+/// Resolves `playlist_id` as [`resolve`] does and reports the count at each step of its rules,
+/// with the list itself if `want_list` (the editor's preview). The count after the last rule is
+/// the length of the list `resolve` returns.
+pub fn trace<'a>(
+    library: &'a Library,
+    playlist_id: &str,
+    want_list: bool,
+) -> Result<Traced<'a>, ResolveError> {
     let playlist = library
         .playlists
         .get(playlist_id)
@@ -308,8 +324,17 @@ pub fn trace_counts(library: &Library, playlist_id: &str) -> Result<RuleCounts, 
         descent: Vec::new(),
         trace: Some(RuleCounts::default()),
     };
-    walk.playlist(playlist)?;
-    Ok(walk.trace.take().unwrap_or_default())
+    let items = walk.playlist(playlist)?;
+    let list = want_list.then(|| occurrences(items));
+    Ok(Traced {
+        counts: walk.trace.take().unwrap_or_default(),
+        list,
+    })
+}
+
+/// [`trace`] without the list.
+pub fn trace_counts(library: &Library, playlist_id: &str) -> Result<RuleCounts, ResolveError> {
+    trace(library, playlist_id, false).map(|t| t.counts)
 }
 
 /// Which source an episode came through, as the per-source rules see it: the index in

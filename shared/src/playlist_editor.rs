@@ -57,6 +57,8 @@ pub struct PlaylistEditor {
     pub held: Option<counts::HeldEpisodes>,
     /// The shows the episodes being read will cover.
     pub pending_shows: Option<crate::playlist_resolver::RequiredShows>,
+    /// The preview of the draft's list, while the shell is showing it (`preview.rs`).
+    pub preview: Option<crate::playlist_view::OpenPlaylist>,
 }
 
 impl PlaylistEditor {
@@ -89,6 +91,7 @@ pub(crate) fn new_blank(model: &mut Model) -> Cmd {
         counts_seq: 0,
         held: None,
         pending_shows: None,
+        preview: None,
     });
     counts::after_edit(model)
 }
@@ -116,6 +119,7 @@ pub(crate) fn edit(model: &mut Model, playlist_id: &str) -> Cmd {
         counts_seq: 0,
         held: None,
         pending_shows: None,
+        preview: None,
     });
     counts::after_edit(model)
 }
@@ -349,6 +353,7 @@ pub(crate) fn view(model: &Model) -> Option<PlaylistEditorView> {
             .collect(),
         sources_count: editor.counts.as_ref().map(|c| to_u32(c.from_sources)),
         rules: rules::views(&editor.draft.rules, editor.counts.as_ref()),
+        preview: preview::view(model),
     })
 }
 
@@ -396,10 +401,13 @@ fn source_view(model: &Model, entry: &PlaylistSourceEntry) -> EditorSourceView {
 }
 
 pub(crate) mod counts;
+pub(crate) mod preview;
 pub(crate) mod rules;
 
 #[cfg(test)]
 mod counts_tests;
+#[cfg(test)]
+mod preview_tests;
 #[cfg(test)]
 mod rules_tests;
 #[cfg(test)]

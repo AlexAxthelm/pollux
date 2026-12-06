@@ -13,7 +13,8 @@ use crux_core::{render::render, Command};
 use super::Cmd;
 use crate::capabilities::storage::{StorageOperation, StorageResult};
 use crate::model::Model;
-use crate::playlist_resolver::{required_shows, trace_counts, Library, RequiredShows, RuleCounts};
+use crate::playlist_resolver::{required_shows, trace, Library, RequiredShows};
+use crate::playlist_view::{ListEntry, OpenStatus};
 use crate::playlists::{library_order, playlist_graph};
 use crate::Event;
 
@@ -50,8 +51,7 @@ pub(crate) fn after_edit(model: &mut Model) -> Cmd {
     graph.insert(editor.draft.id.clone(), editor.draft.clone());
     let needed = required_shows(&graph, &editor.draft.id);
     if editor.held.as_ref().is_some_and(|h| h.covers(&needed)) {
-        compute(model);
-        return render();
+        return compute(model).and(render());
     }
     if needed == RequiredShows::Only(std::collections::BTreeSet::new()) {
         // Nothing to read: no sources name a show, so the library the counts need is empty.
@@ -61,8 +61,7 @@ pub(crate) fn after_edit(model: &mut Model) -> Cmd {
                 library: Library::default(),
             });
         }
-        compute(model);
-        return render();
+        return compute(model).and(render());
     }
     let ids = needed.ids();
     if let Some(editor) = model.playlist_editor.as_mut() {
@@ -100,23 +99,48 @@ pub(crate) fn on_episodes_read(model: &mut Model, seq: u32, result: StorageResul
         shows,
         library: Library::from_rows([], order, rows),
     });
-    compute(model);
-    render()
+    compute(model).and(render())
 }
 
-/// Resolves the draft against the held episodes and keeps the counts.
-fn compute(model: &mut Model) {
+/// Resolves the draft against the held episodes and keeps the counts, and the list for the
+/// preview if it is open (and the first rows of it are asked for).
+fn compute(model: &mut Model) -> Cmd {
     let mut graph = playlist_graph(model);
     let order = library_order(model);
     let Some(editor) = model.playlist_editor.as_mut() else {
-        return;
+        return Command::done();
     };
     graph.insert(editor.draft.id.clone(), editor.draft.clone());
     let Some(held) = editor.held.as_mut() else {
-        return;
+        return Command::done();
     };
     held.library.playlists = graph;
     held.library.subscriptions = order;
-    let counts: Option<RuleCounts> = trace_counts(&held.library, &editor.draft.id).ok();
-    editor.counts = counts;
+    let want_list = editor.preview.is_some();
+    let traced = trace(&held.library, &editor.draft.id, want_list);
+    let seq = editor.counts_seq;
+    match traced {
+        Ok(traced) => {
+            editor.counts = Some(traced.counts);
+            if let (Some(preview), Some(list)) = (editor.preview.as_mut(), traced.list) {
+                let list = list
+                    .iter()
+                    .map(|o| ListEntry {
+                        episode_id: o.episode.id.clone(),
+                        route: o.playback_route(),
+                    })
+                    .collect();
+                preview.seq = seq;
+                preview.set_list(list, None);
+            }
+        }
+        Err(_) => {
+            editor.counts = None;
+            if let Some(preview) = editor.preview.as_mut() {
+                preview.seq = seq;
+                preview.status = OpenStatus::Failed;
+            }
+        }
+    }
+    super::preview::next_fetch(model)
 }

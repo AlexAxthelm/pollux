@@ -128,6 +128,9 @@ pub struct PlaylistEditorView {
     pub sources_count: Option<u32>,
     /// The Rules section, top to bottom.
     pub rules: Vec<EditorRuleView>,
+    /// The preview of the draft's list, while the shell is showing it. The same shape as an open
+    /// playlist's page (`PlaylistDetailView`), without the play state.
+    pub preview: Option<PlaylistDetailView>,
 }
 
 /// One row of the editor's Rules section.
@@ -205,7 +208,7 @@ pub enum PlaylistViewStatus {
 /// background and as the shell scrolls towards them. The shell draws `total` rows, with a
 /// placeholder of the same height for any index not in `rows`, so nothing shifts as they fill in
 /// (US-0241).
-#[derive(Facet, Serialize, Deserialize, Clone, Default)]
+#[derive(Facet, Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct PlaylistDetailView {
     pub playlist_id: Option<String>,
     pub title: String,
@@ -230,7 +233,7 @@ pub struct PlaylistDetailView {
 /// One episode row of an open playlist. Slim on purpose: the view is sent to the shell whole on
 /// every render, position ticks included, so a row carries what the row shows and not the show
 /// notes.
-#[derive(Facet, Serialize, Deserialize, Clone)]
+#[derive(Facet, Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct PlaylistRowView {
     /// Its place in the list.
     pub index: u32,

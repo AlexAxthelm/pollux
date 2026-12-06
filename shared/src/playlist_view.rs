@@ -93,7 +93,7 @@ pub struct OpenPlaylist {
 }
 
 impl OpenPlaylist {
-    fn new(playlist_id: String, seq: u32, status: OpenStatus) -> Self {
+    pub(crate) fn new(playlist_id: String, seq: u32, status: OpenStatus) -> Self {
         OpenPlaylist {
             playlist_id,
             seq,
@@ -192,6 +192,117 @@ fn fail_or_keep(model: &mut Model) -> Cmd {
     render()
 }
 
+impl OpenPlaylist {
+    /// Takes a newly resolved list and plans the batches to read: the first, then those already
+    /// loaded (read again, in order, so what is shown catches up while it stays on screen), and,
+    /// if nothing is loaded yet, the next few in the background.
+    pub(crate) fn set_list(&mut self, list: Vec<ListEntry>, stats: Option<PlaylistStats>) {
+        self.list = list;
+        self.stats = stats;
+        self.status = OpenStatus::Ready;
+        self.in_flight = None;
+        let count = self.batch_count();
+        // Batches past the new end are gone.
+        self.batches.retain(|batch, _| *batch < count);
+        let mut wanted: Vec<usize> = Vec::new();
+        if count > 0 {
+            wanted.push(0);
+        }
+        wanted.extend(self.batches.keys().copied().filter(|b| *b != 0));
+        if self.batches.is_empty() {
+            wanted.extend(1..=BACKGROUND_BATCHES.min(count.saturating_sub(1)));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        wanted.retain(|b| seen.insert(*b));
+        self.wanted = wanted.into();
+    }
+
+    /// The next batch to read, if none is being read: its number and the episode ids in it.
+    pub(crate) fn next_request(&mut self) -> Option<(u32, Vec<String>)> {
+        if self.in_flight.is_some() || self.status != OpenStatus::Ready {
+            return None;
+        }
+        let count = self.batch_count();
+        while let Some(batch) = self.wanted.pop_front() {
+            if batch >= count {
+                continue;
+            }
+            let start = batch * BATCH;
+            let end = (start + BATCH).min(self.list.len());
+            let ids: Vec<String> = self.list[start..end]
+                .iter()
+                .map(|e| e.episode_id.clone())
+                .collect();
+            self.in_flight = Some(batch);
+            return Some((u32::try_from(batch).unwrap_or(u32::MAX), ids));
+        }
+        None
+    }
+
+    /// A batch of episodes has been read: keep the rows. A read that failed (`None`) leaves the
+    /// batch unloaded; the shell scrolling to it asks again.
+    pub(crate) fn store_rows(&mut self, batch: usize, episodes: Option<&[Episode]>) {
+        if self.in_flight == Some(batch) {
+            self.in_flight = None;
+        }
+        let Some(episodes) = episodes else {
+            return;
+        };
+        let by_id: HashMap<&str, &Episode> = episodes.iter().map(|e| (e.id.as_str(), e)).collect();
+        let start = batch * BATCH;
+        let end = (start + BATCH).min(self.list.len());
+        let rows: Vec<LoadedRow> = self
+            .list
+            .get(start..end)
+            .unwrap_or_default()
+            .iter()
+            .enumerate()
+            .filter_map(|(offset, entry)| {
+                // An episode deleted since the list was resolved is simply not shown.
+                let episode = by_id.get(entry.episode_id.as_str())?;
+                Some(LoadedRow {
+                    index: start + offset,
+                    episode_id: episode.id.clone(),
+                    subscription_id: episode.subscription_id.clone(),
+                    title: episode.title.clone(),
+                    artwork_url: episode.artwork_url.clone(),
+                    pub_date: episode.pub_date,
+                    duration_secs: episode.duration_secs,
+                    playback_status: episode.playback_status.clone(),
+                    playback_position_secs: episode.playback_position_secs,
+                    download_status: episode.download_status.clone(),
+                    // A route is a list of ids and cannot fail to serialize.
+                    route_json: serde_json::to_string(&entry.route)
+                        .unwrap_or_else(|_| "[]".to_string()),
+                })
+            })
+            .collect();
+        self.batches.insert(batch, rows);
+    }
+
+    /// The shell is scrolling towards rows `from..to` (indices into the list): the batches that
+    /// hold them go to the front of the queue, nearest first, ahead of the background ones.
+    /// Batches already loaded, being read or wanted are left as they are.
+    pub(crate) fn want_rows(&mut self, from: u32, to: u32) {
+        if self.status != OpenStatus::Ready || self.list.is_empty() {
+            return;
+        }
+        let last = self.list.len() - 1;
+        let (from, to) = (
+            from as usize,
+            (to as usize).saturating_sub(1).max(from as usize),
+        );
+        let (first_batch, last_batch) = (from.min(last) / BATCH, to.min(last) / BATCH);
+        for batch in (first_batch..=last_batch).rev() {
+            if self.batches.contains_key(&batch) || self.in_flight == Some(batch) {
+                continue;
+            }
+            self.wanted.retain(|b| *b != batch);
+            self.wanted.push_front(batch);
+        }
+    }
+}
+
 /// The episodes have arrived: resolve, keep the list, and plan the batches to read.
 pub(crate) fn on_episodes_read(model: &mut Model, seq: u32, result: StorageResult) -> Cmd {
     let Some(playlist_id) = model
@@ -227,25 +338,7 @@ pub(crate) fn on_episodes_read(model: &mut Model, seq: u32, result: StorageResul
     let Some(open) = model.playlist_view.as_mut() else {
         return Command::done();
     };
-    open.list = list;
-    open.stats = Some(stats);
-    open.status = OpenStatus::Ready;
-    open.in_flight = None;
-    let count = open.batch_count();
-    // Batches past the new end are gone; the ones already loaded are read again, in order, so
-    // what is shown catches up (they stay on screen until replaced).
-    open.batches.retain(|batch, _| *batch < count);
-    let mut wanted: Vec<usize> = Vec::new();
-    if count > 0 {
-        wanted.push(0);
-    }
-    wanted.extend(open.batches.keys().copied().filter(|b| *b != 0));
-    if open.batches.is_empty() {
-        wanted.extend(1..=BACKGROUND_BATCHES.min(count.saturating_sub(1)));
-    }
-    let mut seen = std::collections::BTreeSet::new();
-    wanted.retain(|b| seen.insert(*b));
-    open.wanted = wanted.into();
+    open.set_list(list, Some(stats));
     next_fetch(model).and(render())
 }
 
@@ -254,32 +347,17 @@ fn next_fetch(model: &mut Model) -> Cmd {
     let Some(open) = model.playlist_view.as_mut() else {
         return Command::done();
     };
-    if open.in_flight.is_some() || open.status != OpenStatus::Ready {
+    let seq = open.seq;
+    let Some((batch, ids)) = open.next_request() else {
         return Command::done();
-    }
-    let count = open.batch_count();
-    while let Some(batch) = open.wanted.pop_front() {
-        if batch >= count {
-            continue;
+    };
+    Command::request_from_shell(StorageOperation::GetEpisodes { ids }).then_send(move |result| {
+        Event::PlaylistViewRowsFetched {
+            seq,
+            batch,
+            result: Box::new(result),
         }
-        let start = batch * BATCH;
-        let end = (start + BATCH).min(open.list.len());
-        let ids: Vec<String> = open.list[start..end]
-            .iter()
-            .map(|e| e.episode_id.clone())
-            .collect();
-        open.in_flight = Some(batch);
-        let seq = open.seq;
-        let batch = u32::try_from(batch).unwrap_or(u32::MAX);
-        return Command::request_from_shell(StorageOperation::GetEpisodes { ids }).then_send(
-            move |result| Event::PlaylistViewRowsFetched {
-                seq,
-                batch,
-                result: Box::new(result),
-            },
-        );
-    }
-    Command::done()
+    })
 }
 
 /// A batch of rows has been read.
@@ -289,75 +367,23 @@ pub(crate) fn on_rows_fetched(
     batch: u32,
     result: StorageResult,
 ) -> Cmd {
-    let batch = batch as usize;
     let Some(open) = model.playlist_view.as_mut().filter(|o| o.seq == seq) else {
         return Command::done();
     };
-    if open.in_flight == Some(batch) {
-        open.in_flight = None;
-    }
-    if let StorageResult::Episodes(episodes) = result {
-        let by_id: HashMap<&str, &Episode> = episodes.iter().map(|e| (e.id.as_str(), e)).collect();
-        let start = batch * BATCH;
-        let end = (start + BATCH).min(open.list.len());
-        let rows: Vec<LoadedRow> = open
-            .list
-            .get(start..end)
-            .unwrap_or_default()
-            .iter()
-            .enumerate()
-            .filter_map(|(offset, entry)| {
-                // An episode deleted since the list was resolved is simply not shown.
-                let episode = by_id.get(entry.episode_id.as_str())?;
-                Some(LoadedRow {
-                    index: start + offset,
-                    episode_id: episode.id.clone(),
-                    subscription_id: episode.subscription_id.clone(),
-                    title: episode.title.clone(),
-                    artwork_url: episode.artwork_url.clone(),
-                    pub_date: episode.pub_date,
-                    duration_secs: episode.duration_secs,
-                    playback_status: episode.playback_status.clone(),
-                    playback_position_secs: episode.playback_position_secs,
-                    download_status: episode.download_status.clone(),
-                    // A route is a list of ids and cannot fail to serialize.
-                    route_json: serde_json::to_string(&entry.route)
-                        .unwrap_or_else(|_| "[]".to_string()),
-                })
-            })
-            .collect();
-        open.batches.insert(batch, rows);
-    }
-    // A read that failed leaves the batch unloaded; the shell scrolling to it asks again.
+    let episodes = match &result {
+        StorageResult::Episodes(episodes) => Some(episodes.as_slice()),
+        _ => None,
+    };
+    open.store_rows(batch as usize, episodes);
     next_fetch(model).and(render())
 }
 
-/// The shell is scrolling towards rows `from..to` (indices into the list): read the batches
-/// that hold them, ahead of the background ones. Batches already loaded, being read or wanted
-/// are left as they are.
+/// The shell is scrolling towards rows `from..to`: read the batches that hold them.
 pub(crate) fn rows_needed(model: &mut Model, from: u32, to: u32) -> Cmd {
     let Some(open) = model.playlist_view.as_mut() else {
         return Command::done();
     };
-    if open.status != OpenStatus::Ready || open.list.is_empty() {
-        return Command::done();
-    }
-    let last = open.list.len() - 1;
-    let (from, to) = (
-        from as usize,
-        (to as usize).saturating_sub(1).max(from as usize),
-    );
-    let (first_batch, last_batch) = (from.min(last) / BATCH, to.min(last) / BATCH);
-    // In front, nearest first, so that what the listener is heading for is read before
-    // anything in the background.
-    for batch in (first_batch..=last_batch).rev() {
-        let loaded = open.batches.contains_key(&batch);
-        if loaded || open.in_flight == Some(batch) {
-            continue;
-        }
-        open.wanted.retain(|b| *b != batch);
-        open.wanted.push_front(batch);
-    }
+    open.want_rows(from, to);
     next_fetch(model)
 }
 
@@ -379,32 +405,14 @@ pub(crate) fn sync_row(
     }
 }
 
-/// The open playlist as the shell shows it.
-pub(crate) fn view(model: &Model) -> PlaylistDetailView {
-    let Some(open) = model.playlist_view.as_ref() else {
-        return PlaylistDetailView::default();
-    };
-    let playlist = find_playlist(model, &open.playlist_id);
-    let title = playlist.map(|p| p.name.clone()).unwrap_or_else(|| {
-        // An unreadable playlist is not resolvable but is still named.
-        model
-            .unreadable_playlists
-            .iter()
-            .find(|p| p.id == open.playlist_id)
-            .map(|p| p.name.clone())
-            .unwrap_or_default()
-    });
-    let active = model
-        .active_playback
-        .as_ref()
-        .filter(|a| matches!(&a.source, EpisodeSource::Playlist { id } if *id == open.playlist_id));
+/// The loaded rows as the shell shows them: each with its show and the state of its download.
+pub(crate) fn rows_view(model: &Model, open: &OpenPlaylist) -> Vec<PlaylistRowView> {
     let shows: HashMap<&str, (&str, Option<&str>)> = model
         .subscriptions
         .iter()
         .map(|s| (s.id.as_str(), (s.title.as_str(), s.artwork_url.as_deref())))
         .collect();
-    let rows = open
-        .batches
+    open.batches
         .values()
         .flatten()
         .map(|row| {
@@ -437,7 +445,29 @@ pub(crate) fn view(model: &Model) -> PlaylistDetailView {
                 route_json: row.route_json.clone(),
             }
         })
-        .collect();
+        .collect()
+}
+
+/// The open playlist as the shell shows it.
+pub(crate) fn view(model: &Model) -> PlaylistDetailView {
+    let Some(open) = model.playlist_view.as_ref() else {
+        return PlaylistDetailView::default();
+    };
+    let playlist = find_playlist(model, &open.playlist_id);
+    let title = playlist.map(|p| p.name.clone()).unwrap_or_else(|| {
+        // An unreadable playlist is not resolvable but is still named.
+        model
+            .unreadable_playlists
+            .iter()
+            .find(|p| p.id == open.playlist_id)
+            .map(|p| p.name.clone())
+            .unwrap_or_default()
+    });
+    let active = model
+        .active_playback
+        .as_ref()
+        .filter(|a| matches!(&a.source, EpisodeSource::Playlist { id } if *id == open.playlist_id));
+    let rows = rows_view(model, open);
     let status = match open.status {
         OpenStatus::Loading => PlaylistViewStatus::Loading,
         OpenStatus::Ready => PlaylistViewStatus::Ready,
