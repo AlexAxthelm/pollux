@@ -191,6 +191,9 @@ fn a_change_to_the_rules_resolves_the_preview_again_and_keeps_its_rows_meanwhile
             },
         },
     );
+    // The list follows the pause, not each edit.
+    assert_eq!(preview(&model).total, 1);
+    send(&mut model, Event::ResolvePlaylistDraft);
     assert_eq!(preview(&model).total, 2);
 }
 

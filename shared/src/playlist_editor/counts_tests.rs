@@ -120,6 +120,9 @@ fn choosing_a_show_reads_its_episodes_and_the_counts_follow_each_rule() {
             },
         },
     );
+    // A value edit does not count: the numbers wait for the listener to pause.
+    assert_eq!(counts(&model), (None, vec![None, None]));
+    send(&mut model, Event::ResolvePlaylistDraft);
     assert_eq!(counts(&model), (Some(3), vec![Some(3), Some(2)]));
     // Moving it above Deduplicate changes nothing here, and removing it restores the count.
     send(&mut model, Event::MovePlaylistRule { index: 1, to: 0 });
@@ -189,4 +192,84 @@ fn renaming_does_not_ask_for_new_counts() {
     let ops = send(&mut model, Event::RenamePlaylistDraft("Name".into()));
     assert!(reads(&ops).is_empty());
     assert_eq!(counts(&model).0, Some(1));
+}
+
+#[test]
+fn quick_value_edits_are_not_counted_until_the_listener_pauses() {
+    let mut model = Model::default();
+    send(&mut model, Event::NewPlaylist);
+    choose(&mut model, &["a"]);
+    answer(
+        &mut model,
+        vec![row("a1", "a", 3), row("a2", "a", 2), row("a3", "a", 1)],
+    );
+    send(
+        &mut model,
+        Event::AddPlaylistRule {
+            kind: RuleKind::FirstN,
+        },
+    );
+
+    // Stepping the count up and down, as a thumb on a stepper does.
+    for count in [4, 3, 2, 1] {
+        send(
+            &mut model,
+            Event::SetPlaylistRule {
+                index: 1,
+                rule: PlaylistRule::FirstN {
+                    count,
+                    polarity: Polarity::Include,
+                },
+            },
+        );
+        assert_eq!(counts(&model), (None, vec![None, None]));
+    }
+    // The draft itself is current throughout: what is typed is what would be saved.
+    let view = super::view(&model).expect("an editor is open");
+    assert_eq!(view.rules[1].summary, "Include · first 1 episode");
+
+    // One pause, one count, for the last value.
+    send(&mut model, Event::ResolvePlaylistDraft);
+    assert_eq!(counts(&model), (Some(3), vec![Some(3), Some(1)]));
+    // A spare one costs nothing and changes nothing.
+    let ops = send(&mut model, Event::ResolvePlaylistDraft);
+    assert!(ops.is_empty());
+    assert_eq!(counts(&model), (Some(3), vec![Some(3), Some(1)]));
+}
+
+#[test]
+fn a_structural_change_after_value_edits_counts_all_of_them() {
+    let mut model = Model::default();
+    send(&mut model, Event::NewPlaylist);
+    choose(&mut model, &["a"]);
+    answer(&mut model, vec![row("a1", "a", 3), row("a2", "a", 2)]);
+    send(
+        &mut model,
+        Event::AddPlaylistRule {
+            kind: RuleKind::FirstN,
+        },
+    );
+    send(
+        &mut model,
+        Event::SetPlaylistRule {
+            index: 1,
+            rule: PlaylistRule::FirstN {
+                count: 1,
+                polarity: Polarity::Include,
+            },
+        },
+    );
+    send(
+        &mut model,
+        Event::AddPlaylistRule {
+            kind: RuleKind::SortByAge,
+        },
+    );
+    assert_eq!(counts(&model), (Some(2), vec![Some(2), Some(1), Some(1)]));
+}
+
+#[test]
+fn a_pause_with_no_editor_open_does_nothing() {
+    let mut model = Model::default();
+    assert!(send(&mut model, Event::ResolvePlaylistDraft).is_empty());
 }

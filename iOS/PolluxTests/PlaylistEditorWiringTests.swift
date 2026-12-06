@@ -103,6 +103,9 @@ struct PlaylistEditorWiringTests {
         core.update(.addPlaylistRule(kind: .playbackStatus))
         let statuses: [PlaylistStatus] = [.notPlayed, .inProgress]
         core.update(.setPlaylistRule(index: 1, rule: .playbackStatus(statuses: statuses, polarity: .include)))
+        // Setting values does not count; the shell asks when the listener pauses.
+        #expect(core.view.playlistEditor?.rules.map(\.count) == [nil, nil])
+        core.update(.resolvePlaylistDraft)
         let rules = try #require(core.view.playlistEditor?.rules)
         #expect(rules.map(\.summary) == [
             "Remove duplicates",

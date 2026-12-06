@@ -3,7 +3,7 @@
 //! bottom ([[ADR-0047]]), so a rule is named by its place in it. The core says in words what each
 //! rule does (`summary`), so every shell reads the stack the same way.
 
-use crux_core::Command;
+use crux_core::{render::render, Command};
 
 use super::{counts, draft_mut, to_u32, Cmd};
 use crate::domain::{AgeEnd, PlaylistRule, PlaylistStatus, Polarity, RuleKind, SortDirection};
@@ -58,6 +58,11 @@ pub(crate) fn move_to(model: &mut Model, index: usize, to: usize) -> Cmd {
 
 /// Replaces the values of the rule at `index`. A rule keeps its kind (to change the kind, remove
 /// it and add another), and a count is at least 1.
+///
+/// Unlike the other changes this does **not** work out the counts: values are typed and stepped
+/// quickly, and counting on every keystroke is wasted work. The draft is changed at once, the
+/// counts are blanked, and the shell sends `ResolvePlaylistDraft` when the listener pauses (or
+/// at once for a switch or a choice).
 pub(crate) fn set(model: &mut Model, index: usize, rule: PlaylistRule) -> Cmd {
     let Some(editor) = draft_mut(model) else {
         return Command::done();
@@ -69,7 +74,8 @@ pub(crate) fn set(model: &mut Model, index: usize, rule: PlaylistRule) -> Cmd {
         return Command::done();
     }
     *current = clean(rule);
-    counts::after_edit(model)
+    editor.counts = None;
+    render()
 }
 
 fn clean(rule: PlaylistRule) -> PlaylistRule {

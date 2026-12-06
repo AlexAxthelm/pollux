@@ -35,6 +35,19 @@ impl HeldEpisodes {
     }
 }
 
+/// The listener has paused after changing a rule's values (`SetPlaylistRule` does not count):
+/// work out the counts now. Nothing to do if they are already known, so a spare one is free.
+pub(crate) fn settle(model: &mut Model) -> Cmd {
+    let known = model
+        .playlist_editor
+        .as_ref()
+        .is_none_or(|e| e.counts.is_some());
+    if known {
+        return Command::done();
+    }
+    after_edit(model)
+}
+
 /// What the draft has changed in: the counts are out of date, so they are dropped, and new ones
 /// are worked out (at once if the episodes are held, else after reading them).
 pub(crate) fn after_edit(model: &mut Model) -> Cmd {

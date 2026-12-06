@@ -752,6 +752,7 @@ impl App for Pollux {
             Event::SetPlaylistRule { index, rule } => {
                 playlist_editor::rules::set(model, index as usize, rule)
             }
+            Event::ResolvePlaylistDraft => playlist_editor::counts::settle(model),
             Event::ShowPlaylistPreview => playlist_editor::preview::show(model),
             Event::HidePlaylistPreview => playlist_editor::preview::hide(model),
             Event::PlaylistPreviewRowsNeeded { from, to } => {
@@ -1625,6 +1626,10 @@ pub enum Event {
         index: u32,
         rule: PlaylistRule,
     },
+    /// The listener paused after changing a rule's values: work out the counts (and the preview)
+    /// for the draft as it is now. `SetPlaylistRule` does not, so quick typing is not counted
+    /// on every keystroke.
+    ResolvePlaylistDraft,
     /// The editor's preview is on screen: resolve the draft's list for it.
     ShowPlaylistPreview,
     /// The preview has left the screen.

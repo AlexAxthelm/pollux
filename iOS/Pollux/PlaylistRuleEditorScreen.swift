@@ -10,6 +10,12 @@ struct PlaylistRuleEditorScreen: View {
     @Environment(\.themeColors) private var themeColors
     /// What is in the title field, kept here and sent as it changes (as the name field is).
     @State private var titleText: String
+    /// The wait before the counts are worked out after typing or stepping, which can be cancelled
+    /// by the next change.
+    @State private var settling: Task<Void, Never>?
+
+    /// How long the listener must pause before the counts are worked out.
+    private static let pause: Duration = .milliseconds(400)
 
     init(core: Core, index: Int, rule: PlaylistRule) {
         self.core = core
@@ -28,8 +34,21 @@ struct PlaylistRuleEditorScreen: View {
         return rules[index]
     }
 
-    private func send(_ rule: PlaylistRule) {
+    /// Sends the rule's new values. The core changes the draft at once but does not count; the
+    /// counts (and the preview) are asked for now, or, for what is typed or stepped, after a pause,
+    /// so that quick changes are counted once.
+    private func send(_ rule: PlaylistRule, settleAfterPause: Bool = false) {
         core.update(.setPlaylistRule(index: UInt32(index), rule: rule))
+        settling?.cancel()
+        if settleAfterPause {
+            settling = Task {
+                try? await Task.sleep(for: Self.pause)
+                guard !Task.isCancelled else { return }
+                core.update(.resolvePlaylistDraft)
+            }
+        } else {
+            core.update(.resolvePlaylistDraft)
+        }
     }
 
     var body: some View {
@@ -48,6 +67,12 @@ struct PlaylistRuleEditorScreen: View {
         .background(themeColors.background)
         .navigationTitle("Rule")
         .navigationBarTitleDisplayMode(.inline)
+        // Leaving with a count still waiting: work it out now, so the editor behind is not left
+        // showing "…".
+        .onDisappear {
+            settling?.cancel()
+            core.update(.resolvePlaylistDraft)
+        }
     }
 
     @ViewBuilder private func values(of rule: PlaylistRule) -> some View {
@@ -70,7 +95,7 @@ struct PlaylistRuleEditorScreen: View {
     private func firstN(_ count: UInt32, _ polarity: Polarity) -> some View {
         Section {
             polarityPicker(polarity) { send(.firstN(count: count, polarity: $0)) }
-            countStepper("First", count) { send(.firstN(count: $0, polarity: polarity)) }
+            countStepper("First", count) { send(.firstN(count: $0, polarity: polarity), settleAfterPause: true) }
         }
         .listRowBackground(themeColors.secondaryBackground)
     }
@@ -86,7 +111,7 @@ struct PlaylistRuleEditorScreen: View {
                 Text("Oldest").tag(AgeEnd.oldest)
             }
             countStepper("Per source", count) {
-                send(.nPerSource(count: $0, direction: direction, polarity: polarity))
+                send(.nPerSource(count: $0, direction: direction, polarity: polarity), settleAfterPause: true)
             }
         }
         .listRowBackground(themeColors.secondaryBackground)
@@ -119,7 +144,7 @@ struct PlaylistRuleEditorScreen: View {
             TextField("Title contains", text: $titleText)
                 .autocorrectionDisabled()
                 .onChange(of: titleText) { _, text in
-                    send(.title(text: text, caseSensitive: caseSensitive, polarity: polarity))
+                    send(.title(text: text, caseSensitive: caseSensitive, polarity: polarity), settleAfterPause: true)
                 }
             Toggle("Match case", isOn: Binding(
                 get: { caseSensitive },
