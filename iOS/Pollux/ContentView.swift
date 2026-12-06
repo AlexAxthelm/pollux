@@ -27,6 +27,10 @@ struct ContentView: View {
         ScrollViewReader { proxy in
             List {
                 Section {
+                    if core.view.library.playlistsError != nil {
+                        playlistsFailedRow
+                            .listRowBackground(themeColors.secondaryBackground)
+                    }
                     ForEach(core.view.library.playlists, id: \.id) { playlist in
                         playlistRow(playlist)
                             .listRowBackground(themeColors.secondaryBackground)
@@ -63,6 +67,19 @@ struct ContentView: View {
             .scrollContentBackground(.hidden)
             .refreshable { await refreshAll() }
         }
+    }
+
+    /// The saved playlists could not be read: say so (the convenience ones above do not depend on
+    /// it), and let the listener try again.
+    private var playlistsFailedRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Your saved playlists could not be loaded")
+                .font(.subheadline)
+                .foregroundStyle(themeColors.error)
+            Button("Try again") { core.update(.retryPlaylistsLoad) }
+                .buttonStyle(.borderless)
+        }
+        .accessibilityElement(children: .combine)
     }
 
     /// A playlist row. One this version cannot read is shown but not opened.

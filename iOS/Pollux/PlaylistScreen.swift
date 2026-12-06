@@ -138,7 +138,10 @@ struct PlaylistScreen: View {
                 .font(.system(size: 40))
         }
         .buttonStyle(.borderless)
-        .disabled(!(isOpenHere && detail.status == .ready && detail.total > 0))
+        .disabled(!PlaylistFormatting.canPlay(
+            isOpenHere: isOpenHere, isActive: detail.isActive,
+            isReady: detail.status == .ready, total: detail.total,
+        ))
         .accessibilityLabel(playing ? "Pause" : (active ? "Resume" : "Play playlist"))
     }
 
@@ -177,8 +180,8 @@ struct PlaylistScreen: View {
                     )) {
                         PlaylistEpisodeRow(
                             row: row,
-                            isCurrent: detail.playingEpisodeId == row.episodeId,
-                            isPlaying: detail.isPlaying && detail.playingEpisodeId == row.episodeId,
+                            isCurrent: row.isCurrent,
+                            isPlaying: detail.isPlaying && row.isCurrent,
                             onPlay: { play(row) },
                         )
                     }
@@ -199,7 +202,7 @@ struct PlaylistScreen: View {
     }
 
     private func rowBackground(for row: PlaylistRowView) -> Color {
-        detail.playingEpisodeId == row.episodeId
+        row.isCurrent
             ? themeColors.accent.opacity(0.12)
             : themeColors.secondaryBackground
     }
@@ -208,7 +211,7 @@ struct PlaylistScreen: View {
     /// any other row starts that episode, by the route the row was reached by, so that with
     /// Deduplicate off the right copy starts.
     private func play(_ row: PlaylistRowView) {
-        if detail.playingEpisodeId == row.episodeId, detail.isActive {
+        if row.isCurrent, detail.isActive {
             core.update(.togglePlay)
         } else {
             core.update(.playFromPlaylist(

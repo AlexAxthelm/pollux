@@ -1005,3 +1005,96 @@ fn measure_the_open_page_view() {
         json.len() / 1000
     );
 }
+
+/// A playlist of show `a` twice (so every episode is in the list twice, Deduplicate off) with the
+/// copy of `episode` reached through source entry `entry` playing, and its page open and read.
+fn two_copies_with_one_playing(episode: &str, entry: usize) -> Model {
+    let mut model = model_with(vec![user_playlist("p", vec![show("a"), show("a")])]);
+    let route = crate::domain::PlaybackRoute::from_playlist_steps([(
+        "p".to_string(),
+        model.playlists[0].sources[entry].id.clone(),
+    )]);
+    send(
+        &mut model,
+        Event::PlayFromPlaylist {
+            playlist_id: "p".into(),
+            episode_id: Some(episode.into()),
+            route_json: Some(serde_json::to_string(&route).expect("a route serializes")),
+        },
+    );
+    let play_seq = model.playlist_play_seq;
+    let rows = vec![row("a1", "a", 10), row("a2", "a", 20)];
+    send(
+        &mut model,
+        Event::PlaylistEpisodesRead {
+            seq: play_seq,
+            result: Box::new(StorageResult::ResolverEpisodes(rows.clone())),
+        },
+    );
+    send(
+        &mut model,
+        Event::PlaylistEpisodeFetched {
+            seq: play_seq,
+            result: Box::new(StorageResult::Episode(full(episode, "a"))),
+        },
+    );
+    open_page(&mut model, "p");
+    resolved(&mut model, rows);
+    // [a2, a1] through the first entry, then [a2, a1] through the second.
+    let ids: Vec<String> = ["a2", "a1", "a2", "a1"].map(String::from).to_vec();
+    batch_read(&mut model, 0, &ids);
+    model
+}
+
+#[test]
+fn only_the_copy_that_was_started_is_current() {
+    let model = two_copies_with_one_playing("a2", 1);
+    let view = page(&model);
+    let current: Vec<(u32, bool)> = view.rows.iter().map(|r| (r.index, r.is_current)).collect();
+    // The second copy of a2 (index 2) is current; the first (index 0) is not, though it is the
+    // same episode.
+    assert_eq!(current, vec![(0, false), (1, false), (2, true), (3, false)]);
+}
+
+#[test]
+fn starting_the_first_copy_marks_the_first_row_and_not_the_second() {
+    let model = two_copies_with_one_playing("a2", 0);
+    let current: Vec<bool> = page(&model).rows.iter().map(|r| r.is_current).collect();
+    assert_eq!(current, vec![true, false, false, false]);
+}
+
+#[test]
+fn an_episode_not_from_this_playlist_marks_nothing() {
+    let mut model = model_with(vec![
+        user_playlist("p", vec![show("a")]),
+        user_playlist("q", vec![show("a")]),
+    ]);
+    send(
+        &mut model,
+        Event::PlayFromPlaylist {
+            playlist_id: "q".into(),
+            episode_id: Some("a2".into()),
+            route_json: None,
+        },
+    );
+    let play_seq = model.playlist_play_seq;
+    let rows = vec![row("a1", "a", 10), row("a2", "a", 20)];
+    send(
+        &mut model,
+        Event::PlaylistEpisodesRead {
+            seq: play_seq,
+            result: Box::new(StorageResult::ResolverEpisodes(rows.clone())),
+        },
+    );
+    send(
+        &mut model,
+        Event::PlaylistEpisodeFetched {
+            seq: play_seq,
+            result: Box::new(StorageResult::Episode(full("a2", "a"))),
+        },
+    );
+    open_page(&mut model, "p");
+    resolved(&mut model, rows);
+    batch_read(&mut model, 0, &["a2".to_string(), "a1".to_string()]);
+    assert!(page(&model).rows.iter().all(|r| !r.is_current));
+}

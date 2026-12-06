@@ -410,7 +410,22 @@ pub(crate) fn sync_row(
 }
 
 /// The loaded rows as the shell shows them: each with its show and the state of its download.
-pub(crate) fn rows_view(model: &Model, open: &OpenPlaylist) -> Vec<PlaylistRowView> {
+pub(crate) fn rows_view(
+    model: &Model,
+    open: &OpenPlaylist,
+    current: Option<&crate::model::ActivePlayback>,
+) -> Vec<PlaylistRowView> {
+    // The playing place is named by its episode and its route: with Deduplicate off two places
+    // can hold one episode. A route with no steps (one that could not be read back) names only the
+    // episode, so that is all there is to go by.
+    let playing = current.map(|a| {
+        let origin = a.route.origin().to_vec();
+        let json = (!origin.is_empty())
+            .then(|| PlaybackRoute::try_from(origin).ok())
+            .flatten()
+            .and_then(|r| serde_json::to_string(&r).ok());
+        (a.episode.id.as_str(), json)
+    });
     let shows: HashMap<&str, (&str, Option<&str>)> = model
         .subscriptions
         .iter()
@@ -447,6 +462,12 @@ pub(crate) fn rows_view(model: &Model, open: &OpenPlaylist) -> Vec<PlaylistRowVi
                 download_total_bytes: progress.and_then(|p| p.total_bytes),
                 download_error: model.download_errors.get(&row.episode_id).cloned(),
                 route_json: row.route_json.clone(),
+                // A route names the source entry the episode came through, so it is the episode
+                // *and* the route together that name a place.
+                is_current: playing.as_ref().is_some_and(|(episode, route)| {
+                    *episode == row.episode_id
+                        && route.as_ref().is_none_or(|route| *route == row.route_json)
+                }),
             }
         })
         .collect()
@@ -471,7 +492,7 @@ pub(crate) fn view(model: &Model) -> PlaylistDetailView {
         .active_playback
         .as_ref()
         .filter(|a| matches!(&a.source, EpisodeSource::Playlist { id } if *id == open.playlist_id));
-    let rows = rows_view(model, open);
+    let rows = rows_view(model, open, active);
     let status = match open.status {
         OpenStatus::Loading => PlaylistViewStatus::Loading,
         OpenStatus::Ready => PlaylistViewStatus::Ready,

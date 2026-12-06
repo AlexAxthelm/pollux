@@ -1310,3 +1310,97 @@ fn in_progress_lists_only_started_episodes_and_moves_on_through_them() {
     let effects = read(&mut model, rows);
     assert_eq!(requests_episode(&effects).as_deref(), Some("a1"));
 }
+
+// The listener's transport intent while a move-on reads (review 05-01): Pause and Play act on
+// what is going to start, not on the finished episode, whichever read it is waiting for.
+
+fn plays_audio(effects: &[Effect]) -> bool {
+    player_ops(effects).iter().any(|op| {
+        matches!(
+            op,
+            PlayerOperation::Play | PlayerOperation::Load { autoplay: true, .. }
+        )
+    })
+}
+
+fn is_playing(model: &Model) -> bool {
+    model.active_playback.as_ref().is_some_and(|a| a.is_playing)
+}
+
+#[test]
+fn pausing_during_a_retry_cues_the_successor_instead_of_starting_it() {
+    let mut model = waiting();
+    send(&mut model, Event::Play);
+    // The retry is reading; the listener changes their mind.
+    send(&mut model, Event::Pause);
+    assert!(!is_playing(&model));
+
+    let mut rows = three();
+    rows[2].playback_status = PlaybackStatus::Played;
+    read(&mut model, rows);
+    let effects = fetched(&mut model, full("a2", "a"));
+
+    assert_eq!(active_id(&model), Some("a2"));
+    assert!(!plays_audio(&effects), "a2 is cued, not started");
+    assert!(!is_playing(&model));
+}
+
+#[test]
+fn pausing_at_either_read_of_a_retry_is_honoured() {
+    let mut model = waiting();
+    send(&mut model, Event::Play);
+    let mut rows = three();
+    rows[2].playback_status = PlaybackStatus::Played;
+    read(&mut model, rows);
+    // Now the successor is being read whole.
+    send(&mut model, Event::Pause);
+    let effects = fetched(&mut model, full("a2", "a"));
+    assert_eq!(active_id(&model), Some("a2"));
+    assert!(!plays_audio(&effects));
+}
+
+#[test]
+fn an_interruption_during_a_retry_is_honoured_too() {
+    let mut model = waiting();
+    send(&mut model, Event::Play);
+    send(&mut model, Event::Interrupted { resumable: false });
+    let mut rows = three();
+    rows[2].playback_status = PlaybackStatus::Played;
+    read(&mut model, rows);
+    let effects = fetched(&mut model, full("a2", "a"));
+    assert!(!plays_audio(&effects));
+}
+
+#[test]
+fn play_after_pausing_a_move_on_starts_the_successor_and_does_not_replay_the_finished_one() {
+    let mut model = plain();
+    playing(&mut model, "p", "a3", "a", &three());
+    ended(&mut model);
+    send(&mut model, Event::Pause);
+    assert!(!is_playing(&model));
+
+    // Play before the read finishes: the successor is to start, a3 is not played again.
+    let effects = send(&mut model, Event::Play);
+    assert!(
+        player_ops(&effects).is_empty(),
+        "a3 is not sought or played"
+    );
+    assert!(is_playing(&model));
+
+    read(&mut model, three());
+    let effects = fetched(&mut model, full("a2", "a"));
+    assert_eq!(active_id(&model), Some("a2"));
+    assert!(plays_audio(&effects));
+}
+
+#[test]
+fn a_second_play_during_a_retry_changes_nothing() {
+    let mut model = waiting();
+    send(&mut model, Event::Play);
+    let effects = send(&mut model, Event::Play);
+    assert!(
+        storage_ops(&effects).is_empty(),
+        "no second read is asked for"
+    );
+    assert!(model.advance.as_ref().is_some_and(|a| a.autoplay));
+}

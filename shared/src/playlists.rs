@@ -429,6 +429,42 @@ mod tests {
         assert_eq!(listed_user_playlists(&model).len(), 1);
     }
 
+    #[test]
+    fn a_failed_read_can_be_tried_again_and_only_after_it_failed() {
+        let mut model = Model::default();
+        // Nothing failed: nothing to try again.
+        let effects: Vec<Effect> = Pollux
+            .update(Event::RetryPlaylistsLoad, &mut model)
+            .effects()
+            .collect();
+        assert!(effects.is_empty());
+
+        let _ = Pollux.update(
+            Event::PlaylistsLoaded(Box::new(StorageResult::Error("db locked".to_string()))),
+            &mut model,
+        );
+        let effects: Vec<Effect> = Pollux
+            .update(Event::RetryPlaylistsLoad, &mut model)
+            .effects()
+            .collect();
+        assert!(effects.iter().any(|e| matches!(
+            e,
+            Effect::Storage(r) if matches!(r.operation, StorageOperation::LoadAllPlaylists)
+        )));
+        // The error stays until the new answer, which clears it.
+        assert!(view(&model).library.playlists_error.is_some());
+        let _ = Pollux.update(
+            Event::PlaylistsLoaded(Box::new(StorageResult::Playlists(vec![stored(
+                "a",
+                "Morning",
+                vec![],
+            )]))),
+            &mut model,
+        );
+        assert!(view(&model).library.playlists_error.is_none());
+        assert_eq!(listed_user_playlists(&model).len(), 1);
+    }
+
     // --- the convenience playlists ---
 
     #[test]

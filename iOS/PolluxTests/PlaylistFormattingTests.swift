@@ -66,4 +66,17 @@ struct PlaylistFormattingTests {
             PlaylistFormatting.accessibilityValue(for: summary(readable: false))
                 == "Needs a newer version of Pollux")
     }
+
+    @Test func `the play control is on for a playlist that is playing even when its list is empty`() {
+        // Starting one needs a list: ready and not empty.
+        #expect(PlaylistFormatting.canPlay(isOpenHere: true, isActive: false, isReady: true, total: 3))
+        #expect(!PlaylistFormatting.canPlay(isOpenHere: true, isActive: false, isReady: true, total: 0))
+        #expect(!PlaylistFormatting.canPlay(isOpenHere: true, isActive: false, isReady: false, total: 3))
+        // One already playing can be paused, resumed or retried whatever its list says (its last
+        // episode may have just been marked played and filtered out).
+        #expect(PlaylistFormatting.canPlay(isOpenHere: true, isActive: true, isReady: true, total: 0))
+        #expect(PlaylistFormatting.canPlay(isOpenHere: true, isActive: true, isReady: false, total: 0))
+        // Never from a page that is not this playlist's.
+        #expect(!PlaylistFormatting.canPlay(isOpenHere: false, isActive: true, isReady: true, total: 3))
+    }
 }

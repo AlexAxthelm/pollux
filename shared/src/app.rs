@@ -726,6 +726,14 @@ impl App for Pollux {
                 let loaded = playlists::on_loaded(model, *result);
                 loaded.and(library_stats::maybe_request(model))
             }
+            Event::RetryPlaylistsLoad => {
+                // Only after a read that failed: otherwise the list is as it was read.
+                if model.playlists_error.is_some() {
+                    playlists::load_all()
+                } else {
+                    Command::done()
+                }
+            }
             Event::OpenPlaylist { playlist_id } => playlist_view::open(model, playlist_id),
             Event::ClosePlaylist => playlist_view::close(model),
             Event::NewPlaylist => playlist_editor::new_blank(model),
@@ -1571,6 +1579,9 @@ pub enum Event {
     SettingsLoaded(Box<StorageResult>),
     /// Every playlist the user has saved, loaded at launch.
     PlaylistsLoaded(Box<StorageResult>),
+    /// The listener asked to try again after the saved playlists could not be read
+    /// (`LibraryView::playlists_error`). Ignored when nothing failed.
+    RetryPlaylistsLoad,
     /// The library is on screen, or a refresh finished while it was: work out the numbers on
     /// its playlist rows again (ADR-0058). More triggers can send this later.
     LibraryShown,

@@ -456,6 +456,20 @@ pub(crate) fn start_episode(
 
 /// Resumes the active episode, rewinding slightly for context.
 pub(crate) fn play(model: &mut Model) -> Cmd {
+    // The episode has ended and a move-on is reading: what the listener asks for is whether the
+    // successor starts, and the finished episode is not played again. A Play that follows a Pause
+    // (or an interruption) during the read takes back the request for silence.
+    if let Some(advance) = model.advance.as_mut() {
+        if advance.autoplay {
+            return Command::done();
+        }
+        advance.autoplay = true;
+        if let Some(active) = model.active_playback.as_mut() {
+            active.is_playing = true;
+            active.resume_after_interruption = false;
+        }
+        return render();
+    }
     // After a failed move-on, Play tries the resolution again; the episode that finished is
     // not played again.
     if model.advance_retry.is_some() {

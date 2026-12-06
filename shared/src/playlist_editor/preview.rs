@@ -115,7 +115,7 @@ pub(crate) fn view(model: &Model) -> Option<PlaylistDetailView> {
         message: (preview.status == OpenStatus::Failed).then(|| COULD_NOT_LOAD.to_string()),
         total: u32::try_from(preview.list.len()).unwrap_or(u32::MAX),
         stats: None,
-        rows: rows_view(model, preview),
+        rows: rows_view(model, preview, None),
         is_active: false,
         is_playing: false,
         playing_episode_id: None,

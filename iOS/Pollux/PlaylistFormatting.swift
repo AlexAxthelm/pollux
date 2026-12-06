@@ -22,6 +22,14 @@ enum PlaylistFormatting {
         return line
     }
 
+    /// Whether the page's play control can be pressed. A playlist that is already the one playing
+    /// can always be paused or resumed (or have a failed move-on tried again), even when its list is
+    /// empty or being read again: its last episode may just have been marked played and filtered
+    /// out. Starting one that is not playing needs a list to start at.
+    static func canPlay(isOpenHere: Bool, isActive: Bool, isReady: Bool, total: UInt32) -> Bool {
+        isOpenHere && (isActive || (isReady && total > 0))
+    }
+
     /// "1 episode", "42 episodes".
     static func episodeCountText(_ count: UInt32) -> String {
         count == 1 ? "1 episode" : "\(count) episodes"

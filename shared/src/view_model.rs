@@ -256,6 +256,10 @@ pub struct PlaylistRowView {
     /// The route this row was reached by, as an opaque value to send back with a play request,
     /// so that with Deduplicate off the right copy starts (ADR-0056).
     pub route_json: String,
+    /// This place is the one playing (playing or paused): the episode the player is on, reached by
+    /// this route. With Deduplicate off the same episode can be in the list twice, and only the
+    /// copy that was started is current.
+    pub is_current: bool,
 }
 
 /// One playlist as the library lists it.

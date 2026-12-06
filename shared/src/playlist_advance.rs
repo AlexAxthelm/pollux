@@ -25,7 +25,7 @@
 //! Not built: "From the top", which chooses the successor differently (ADR-0049), and the
 //! queue that plays before the playlist resumes (ADR-0046).
 
-use crux_core::Command;
+use crux_core::{render::render, Command};
 
 use crate::capabilities::storage::{StorageOperation, StorageResult};
 use crate::domain::{EpisodeSource, PlaybackRoute, PlaybackStatus};
@@ -98,7 +98,14 @@ pub(crate) fn retry(model: &mut Model) -> Cmd {
         // Deleted while it waited: nothing to move on in.
         return player::complete(model);
     }
-    request(model, retry.playlist_id, retry.anchor, session)
+    // The listener asked to play, so the player shows playing while the retry reads, as it does
+    // for a move-on at the end of an episode. That is what lets a Pause or an interruption during
+    // the read reach the move-on and cue the successor instead of starting it.
+    if let Some(active) = model.active_playback.as_mut() {
+        active.is_playing = true;
+        active.error = None;
+    }
+    request(model, retry.playlist_id, retry.anchor, session).and(render())
 }
 
 fn request(model: &mut Model, playlist_id: String, anchor: Anchor, session: u32) -> Cmd {
