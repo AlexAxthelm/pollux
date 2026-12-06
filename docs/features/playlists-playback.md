@@ -68,8 +68,7 @@ These are the operational rules around the active playlist. The choice of the ne
 
 ## Related
 
-- An episode played from a playlist moves on when it ends, as [[ADR-0049 Playback moves on to whatever follows the finished episode in the re-resolved playlist]] says. An episode played from a show does not yet
-  ([[ADR-0006 No auto-advance until playlists exist]], partly replaced).
+- An episode played from a playlist moves on when it ends, as [[ADR-0049 Playback moves on to whatever follows the finished episode in the re-resolved playlist]] says. An episode played from a show moves on too, through the show's implicit playlist ([[ADR-0028 A subscription is an implicit single-feed playlist]]): the show's episodes in its Episode order, with no filters, so **played episodes are in the list** and Play next goes straight down it; From the top takes the first one not played. The show's Next episode setting is used, else the global one. *Played episodes being included is as ADR-0028 says; the user may want to change that once it has been used in practice* #needs-decision. ([[ADR-0006 No auto-advance until playlists exist]], replaced in practice; a superseding ADR is still to be written.)
 - Playback remembers what it was started from:
   [[ADR-0007 Playback source is separate from the episode's feed]].
 

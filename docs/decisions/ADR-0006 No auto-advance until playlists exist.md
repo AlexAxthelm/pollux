@@ -9,7 +9,7 @@ related:
 ---
 # No auto-advance until playlists exist
 
-*Partly replaced by [[ADR-0049 Playback moves on to whatever follows the finished episode in the re-resolved playlist]]: an episode played from a playlist now moves on when it ends. Playing from a show does not advance yet, so this still describes shows ([[ADR-0056 A playlist is resolved from a fresh read of the episodes it needs]]). It will be superseded when shows advance too.*
+*Partly replaced by [[ADR-0049 Playback moves on to whatever follows the finished episode in the re-resolved playlist]]: an episode played from a playlist now moves on when it ends. Playing from a show now advances too, down the show's list in its Episode order ([[ADR-0028 A subscription is an implicit single-feed playlist]]), so nothing of this remains in effect. It still needs a superseding ADR, which is for the user to accept.* #needs-decision
 
 ## Context
 

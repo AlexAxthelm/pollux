@@ -244,7 +244,7 @@ see [[subscription]] and [[subscription-refresh]]), a library and per-feed episo
 an episode detail view and show notes, an offline **download manager** (serial queue, live
 progress, resume on first foreground, cancel), and **audio playback**: the engine and player
 UI, the mini-player, lock-screen and headphone controls, and restore of the active episode
-on launch (the active source is a subscription or a playlist; an episode played from a playlist moves on when it ends, one played from a show does not yet; see [[player]]). A base16
+on launch (the active source is a subscription or a playlist; an episode played from a playlist or a show moves on when it ends; see [[player]]). A base16
 **theming** system is wired through the `ViewModel`. State lives in the Rust core; the iOS
 shell handles SQLite (GRDB), HTTP, downloads (URLSession), the audio engine, and rendering.
 

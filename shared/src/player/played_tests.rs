@@ -4,8 +4,8 @@
 use crux_core::App;
 
 use super::tests::{
-    active, checkpoints, episode, model_with, player_ops, saved_context, send, send_ended, session,
-    storage_ops, tick, view_player,
+    active, answer_show_advance, checkpoints, episode, model_with, player_ops, saved_context, send,
+    send_ended, session, storage_ops, tick, view_player,
 };
 use super::*;
 use crate::Pollux;
@@ -317,7 +317,8 @@ fn seeking_to_the_very_end_while_paused_finishes_the_episode() {
     send(&mut model, Event::Interrupted { resumable: true });
     assert!(!view_player(&model).is_playing);
 
-    let effects = send(&mut model, Event::SeekTo(600));
+    let mut effects = send(&mut model, Event::SeekTo(600));
+    effects.extend(answer_show_advance(&mut model));
 
     assert!(model.active_playback.is_none());
     assert_eq!(model.episodes[0].playback_status, PlaybackStatus::Played);

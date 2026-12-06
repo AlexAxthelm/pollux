@@ -4,6 +4,7 @@ use crux_core::App;
 
 use super::*;
 use crate::capabilities::player::PlayerOperation;
+use crate::domain::EpisodeSortOrder;
 use crate::domain::{
     DownloadStatus, Episode, PlaybackStatus, Playlist, PlaylistRule, PlaylistSource,
     PlaylistSourceEntry, PlaylistStatus, Polarity, ResolverEpisode, Subscription,
@@ -216,7 +217,7 @@ fn plain() -> Model {
 }
 
 #[test]
-fn a_show_episode_still_ends_playback_when_it_finishes() {
+fn a_show_episode_with_nothing_after_it_ends_playback() {
     let mut model = Model {
         subscriptions: vec![sub("a", "Alpha")],
         episodes: vec![full("e1", "a")],
@@ -225,9 +226,14 @@ fn a_show_episode_still_ends_playback_when_it_finishes() {
     send(&mut model, Event::PlayEpisode("e1".into()));
 
     let effects = ended(&mut model);
+    // It reads the show first, and nothing is marked played yet.
+    assert_eq!(requests_read(&effects), Some(Some(vec!["a".to_string()])));
+    assert!(model.active_playback.is_some());
+    assert!(!marks_played(&effects, "e1"));
+
+    let effects = read(&mut model, vec![row("e1", "a", 10)]);
 
     assert!(model.active_playback.is_none());
-    assert!(requests_read(&effects).is_none());
     assert!(marks_played(&effects, "e1"));
     assert!(clears_context(&effects));
 }
@@ -1680,4 +1686,182 @@ fn settings_that_arrive_after_the_episode_was_restored_reach_it() {
         ]))),
     );
     assert_eq!(skip_in_effect(&model), 60);
+}
+
+// --- Moving on from a show: its implicit playlist (ADR-0028) ---
+
+/// A model with show "a" and its three episodes (a1 oldest, a3 newest), the first one playing.
+fn show_model(playing: &str) -> Model {
+    let mut model = Model {
+        subscriptions: vec![sub("a", "Alpha")],
+        episodes: vec![full("a1", "a"), full("a2", "a"), full("a3", "a")],
+        ..Model::default()
+    };
+    send(&mut model, Event::PlayEpisode(playing.into()));
+    model
+}
+
+fn set_show(model: &mut Model, settings: Settings) {
+    model.subscription_settings.insert("a".into(), settings);
+}
+
+/// Ends the playing episode, answers the read of the show's episodes, and returns the episode
+/// the move-on asked for, if any.
+fn next_after_end(model: &mut Model, rows: Vec<ResolverEpisode>) -> Option<String> {
+    let started = ended(model);
+    assert_eq!(requests_read(&started), Some(Some(vec!["a".to_string()])));
+    requests_episode(&read(model, rows))
+}
+
+#[test]
+fn a_show_goes_down_its_list_newest_first_by_default() {
+    let mut model = show_model("a3");
+    assert_eq!(next_after_end(&mut model, three()), Some("a2".to_string()));
+}
+
+#[test]
+fn a_show_does_not_skip_played_episodes() {
+    let mut model = show_model("a3");
+    let mut rows = three();
+    rows[1].playback_status = PlaybackStatus::Played;
+    assert_eq!(next_after_end(&mut model, rows), Some("a2".to_string()));
+}
+
+#[test]
+fn a_show_follows_its_own_episode_order() {
+    for (order, playing, expected) in [
+        (EpisodeSortOrder::PubDateAsc, "a1", "a2"),
+        (EpisodeSortOrder::PubDateAsc, "a2", "a3"),
+        (EpisodeSortOrder::TitleAsc, "a1", "a2"),
+        (EpisodeSortOrder::PubDateDesc, "a1", "none"),
+    ] {
+        let mut model = show_model(playing);
+        set_show(
+            &mut model,
+            Settings {
+                episode_order: Some(order),
+                ..Settings::default()
+            },
+        );
+        let next = next_after_end(&mut model, three()).unwrap_or_else(|| "none".to_string());
+        assert_eq!(next, expected, "{order:?} from {playing}");
+    }
+}
+
+#[test]
+fn the_global_episode_order_applies_to_a_show_that_sets_none() {
+    let mut model = show_model("a1");
+    model.global_settings.episode_order = Some(EpisodeSortOrder::PubDateAsc);
+    assert_eq!(next_after_end(&mut model, three()), Some("a2".to_string()));
+}
+
+#[test]
+fn another_shows_episodes_in_the_answer_are_not_part_of_the_list() {
+    let mut model = show_model("a3");
+    let mut rows = three();
+    rows.push(row("b9", "b", 25));
+    assert_eq!(next_after_end(&mut model, rows), Some("a2".to_string()));
+}
+
+#[test]
+fn the_end_of_the_list_ends_playback() {
+    let mut model = show_model("a1");
+    let started = ended(&mut model);
+    assert!(requests_read(&started).is_some());
+    let effects = read(&mut model, three());
+    assert!(requests_episode(&effects).is_none());
+    assert!(model.active_playback.is_none());
+    assert!(marks_played(&effects, "a1"));
+}
+
+#[test]
+fn an_episode_that_has_left_the_show_ends_playback() {
+    let mut model = show_model("a2");
+    ended(&mut model);
+    let effects = read(&mut model, vec![row("a1", "a", 10), row("a3", "a", 30)]);
+    assert!(requests_episode(&effects).is_none());
+    assert!(model.active_playback.is_none());
+}
+
+#[test]
+fn from_the_top_takes_the_first_unplayed_episode_of_the_show() {
+    let mut model = show_model("a2");
+    model.global_settings.next_episode = Some(NextEpisode::FromTheTop);
+    let mut rows = three();
+    rows[2].playback_status = PlaybackStatus::Played; // a3, the top, is played
+                                                      // a2 (finished) counts as played too, so the first unplayed is a1.
+    assert_eq!(next_after_end(&mut model, rows), Some("a1".to_string()));
+}
+
+#[test]
+fn from_the_top_ends_when_everything_is_played() {
+    let mut model = show_model("a2");
+    model.global_settings.next_episode = Some(NextEpisode::FromTheTop);
+    let mut rows = three();
+    rows[0].playback_status = PlaybackStatus::Played;
+    rows[2].playback_status = PlaybackStatus::Played;
+    assert_eq!(next_after_end(&mut model, rows), None);
+    assert!(model.active_playback.is_none());
+}
+
+#[test]
+fn a_shows_next_episode_setting_beats_the_global_one() {
+    let mut model = show_model("a3");
+    model.global_settings.next_episode = Some(NextEpisode::FromTheTop);
+    set_show(
+        &mut model,
+        Settings {
+            next_episode: Some(NextEpisode::PlayNext),
+            ..Settings::default()
+        },
+    );
+    let mut rows = three();
+    rows[1].playback_status = PlaybackStatus::Played; // From the top would skip a2
+    assert_eq!(next_after_end(&mut model, rows), Some("a2".to_string()));
+}
+
+#[test]
+fn the_successor_plays_from_the_show_and_the_finished_one_is_marked_played() {
+    let mut model = show_model("a3");
+    next_after_end(&mut model, three());
+
+    let effects = fetched(&mut model, full("a2", "a"));
+
+    assert!(marks_played(&effects, "a3"));
+    let active = model.active_playback.as_ref().expect("a2 is playing");
+    assert_eq!(active.episode.id, "a2");
+    assert!(active.is_playing);
+    assert_eq!(
+        active.source,
+        EpisodeSource::Subscription { id: "a".into() }
+    );
+    assert_eq!(
+        saved_source(&effects),
+        Some(EpisodeSource::Subscription { id: "a".into() })
+    );
+    assert!(model.advance.is_none());
+}
+
+#[test]
+fn a_failed_read_of_a_show_waits_and_play_tries_again() {
+    let mut model = show_model("a3");
+    ended(&mut model);
+    let seq = model.playlist_play_seq;
+    let effects = send(
+        &mut model,
+        Event::AdvanceEpisodesRead {
+            seq,
+            result: Box::new(StorageResult::Error("db locked".into())),
+        },
+    );
+    assert!(marks_played(&effects, "a3"));
+    let player = Pollux.view(&model).player.expect("the player stays");
+    assert_eq!(player.error.as_deref(), Some("Couldn't load the playlist"));
+
+    let effects = send(&mut model, Event::Play);
+    assert_eq!(requests_read(&effects), Some(Some(vec!["a".to_string()])));
+    assert_eq!(
+        requests_episode(&read(&mut model, three())),
+        Some("a2".to_string())
+    );
 }

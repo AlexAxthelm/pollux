@@ -760,6 +760,9 @@ fn an_episode_that_ends_resolves_the_open_page_once_storage_has_confirmed_the_wr
     let session = model.active_playback.as_ref().expect("playing").session;
 
     let ended = send(&mut model, Event::PlayerEnded { session });
+    // The end first reads the show to see what follows; that is not a read of the open page.
+    assert_eq!(resolution_reads(&ended), vec![Some(vec!["a".to_string()])]);
+    let ended = answer_advance_with_nothing_after(&mut model, "ep00001");
     // Not before the write lands: the played mark has only been asked for.
     assert!(resolution_reads(&ended).is_empty());
 
@@ -774,6 +777,25 @@ fn an_episode_that_ends_resolves_the_open_page_once_storage_has_confirmed_the_wr
         Event::PlaybackPersisted(Box::new(StorageResult::Success)),
     );
     assert!(resolution_reads(&again).is_empty());
+}
+
+/// The end of a show episode asks for the show's episodes to see what follows it (ADR-0028).
+/// This answers with the episode alone, so nothing follows and playback ends; returns what the
+/// ending then asks storage for (the played mark).
+fn answer_advance_with_nothing_after(model: &mut Model, finished: &str) -> Vec<Effect> {
+    let seq = model.playlist_play_seq;
+    send(
+        model,
+        Event::AdvanceEpisodesRead {
+            seq,
+            result: Box::new(StorageResult::ResolverEpisodes(
+                episodes_of_a(3)
+                    .into_iter()
+                    .filter(|r| r.id == finished)
+                    .collect(),
+            )),
+        },
+    )
 }
 
 /// A store that does what the shell does with storage operations: one at a time, in the order
@@ -846,6 +868,8 @@ fn a_confirmation_for_an_earlier_write_still_leads_to_a_read_that_sees_the_playe
     store.run(&paused);
     // ...when the episode ends and asks for the played mark.
     let ended = send(&mut model, Event::PlayerEnded { session });
+    assert_eq!(resolution_reads(&ended), vec![Some(vec!["a".to_string()])]);
+    let ended = answer_advance_with_nothing_after(&mut model, "ep00001");
     assert!(resolution_reads(&ended).is_empty());
     store.run(&ended);
 

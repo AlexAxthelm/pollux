@@ -77,9 +77,41 @@ pub(super) fn tick(model: &mut Model, secs: u32) -> Vec<Effect> {
 }
 
 /// The engine reaching the end of the current load.
+///
+/// An episode played from a show moves on through the show (ADR-0028), which reads the show's
+/// episodes first. These tests are about the ending itself, so the read is answered with the
+/// finished episode alone: nothing follows, and the effects returned are those of both steps.
 pub(super) fn send_ended(model: &mut Model) -> Vec<Effect> {
     let session = session(model);
-    send(model, Event::PlayerEnded { session })
+    let mut effects = send(model, Event::PlayerEnded { session });
+    effects.extend(answer_show_advance(model));
+    effects
+}
+
+/// Answers the read a finished show episode waits on with that episode alone, so nothing
+/// follows and playback ends. Does nothing when no move-on is waiting.
+pub(super) fn answer_show_advance(model: &mut Model) -> Vec<Effect> {
+    let Some(advance) = model.advance.clone() else {
+        return Vec::new();
+    };
+    let episode = active(model).episode.clone();
+    let rows = vec![crate::domain::ResolverEpisode {
+        id: episode.id,
+        subscription_id: episode.subscription_id,
+        title: episode.title,
+        pub_date: episode.pub_date,
+        duration_secs: None,
+        playback_status: PlaybackStatus::Unplayed,
+        playback_position_secs: None,
+        download_status: DownloadStatus::NotDownloaded,
+    }];
+    send(
+        model,
+        Event::AdvanceEpisodesRead {
+            seq: advance.seq,
+            result: Box::new(StorageResult::ResolverEpisodes(rows)),
+        },
+    )
 }
 
 pub(super) fn player_ops(effects: &[Effect]) -> Vec<PlayerOperation> {
@@ -256,6 +288,7 @@ fn skips_use_the_default_increments_and_clamp_to_the_episode() {
     // finishes this one (see `played_tests`).
     send(&mut model, Event::SeekTo(595));
     send(&mut model, Event::SkipForward);
+    answer_show_advance(&mut model);
     assert!(model.active_playback.is_none());
     assert_eq!(model.episodes[0].playback_status, PlaybackStatus::Played);
 }

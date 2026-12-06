@@ -1,4 +1,4 @@
-//! Moving on when a playlist episode ends (ADR-0049, ADR-0056).
+//! Moving on when a playlist or show episode ends (ADR-0049, ADR-0056, ADR-0028).
 //!
 //! When the episode ends the playlist is resolved again, at that moment, and the next episode
 //! is the one that follows the finished one in the list. The chain is the same shape as
@@ -17,7 +17,7 @@
 //! episode's final stretch.
 //!
 //! **Nothing follows, or the finished copy is gone** (its source entry was removed, or its
-//! playlist stopped providing it): playback ends, as it does for a show. **A deleted
+//! playlist stopped providing it): playback ends. **A deleted
 //! playlist** ends the same way. **A failed resolution** never advances: the episode is
 //! completed, and the player waits on it with "Couldn't load the playlist" until Play tries
 //! again (`player::wait_after_failed_advance`). That wait is not saved.
@@ -26,12 +26,20 @@
 //! successor differently: the first episode of the list that is not played, the finished one
 //! counting as played, and playback ends when every episode is played (ADR-0049).
 //!
+//! **A show** moves on the same way through its implicit playlist (`show_successor`): its own
+//! episodes in its Episode order, no filters, so played episodes are in the list; the Next
+//! episode setting is the show's, else the global one (ADR-0028, ADR-0044).
+//!
 //! Not built: the queue that plays before the playlist resumes (ADR-0046).
+
+use std::cmp::Reverse;
 
 use crux_core::{render::render, Command};
 
 use crate::capabilities::storage::{StorageOperation, StorageResult};
-use crate::domain::{EpisodeSource, PlaybackRoute, PlaybackStatus};
+use crate::domain::{
+    EpisodeSortOrder, EpisodeSource, PlaybackRoute, PlaybackStatus, ResolverEpisode,
+};
 use crate::effect::Effect;
 use crate::model::Model;
 use crate::player;
@@ -52,7 +60,8 @@ pub struct Advance {
     /// The load the finished episode belongs to. If it has changed when an answer arrives,
     /// something else has started and this move-on is dropped.
     pub session: u32,
-    pub playlist_id: String,
+    /// What the finished episode was played from: a playlist, or a show (its implicit playlist).
+    pub source: EpisodeSource,
     pub anchor: Anchor,
     /// The episode that follows, and the route it was reached by, once the list is resolved.
     pub next: Option<(String, PlaybackRoute)>,
@@ -64,30 +73,31 @@ pub struct Advance {
 /// The wait after a failed move-on: what Play needs to try again.
 #[derive(Clone, Debug)]
 pub struct AdvanceRetry {
-    pub playlist_id: String,
+    pub source: EpisodeSource,
     pub anchor: Anchor,
 }
 
-/// The active episode reached its end. If it was played from a playlist, starts moving on and
-/// returns the command; otherwise (a show, or a playlist that has been deleted) returns `None`
-/// and the caller ends playback.
+/// The active episode reached its end. Starts moving on and returns the command, or returns
+/// `None` (a playlist that has been deleted) and the caller ends playback. A show moves on
+/// through its implicit playlist (ADR-0028).
 pub(crate) fn begin(model: &mut Model) -> Option<Cmd> {
     let active = model.active_playback.as_ref()?;
-    let EpisodeSource::Playlist { id } = &active.source else {
-        return None;
-    };
-    let playlist_id = id.clone();
+    let source = active.source.clone();
     let anchor = Anchor::new(active.episode.id.clone(), &active.route);
     let session = active.session;
+    let EpisodeSource::Playlist { id: playlist_id } = &source else {
+        return Some(request(model, source, anchor, session));
+    };
+    let playlist_id = playlist_id.clone();
     if find_playlist(model, &playlist_id).is_none() {
         // Deleted, so its playing episode has finished and playback ends. Before the playlists
         // have loaded at launch it is only unknown, so wait and let Play try again.
         if model.playlists_loaded {
             return None;
         }
-        return Some(fail(model, playlist_id, anchor));
+        return Some(fail(model, source, anchor));
     }
-    Some(request(model, playlist_id, anchor, session))
+    Some(request(model, source, anchor, session))
 }
 
 /// Play, after a failed move-on: resolve again from the same anchor.
@@ -98,7 +108,9 @@ pub(crate) fn retry(model: &mut Model) -> Cmd {
     let Some(session) = model.active_playback.as_ref().map(|a| a.session) else {
         return Command::done();
     };
-    if model.playlists_loaded && find_playlist(model, &retry.playlist_id).is_none() {
+    let deleted = matches!(&retry.source, EpisodeSource::Playlist { id }
+        if model.playlists_loaded && find_playlist(model, id).is_none());
+    if deleted {
         // Deleted while it waited: nothing to move on in.
         return player::complete(model);
     }
@@ -109,17 +121,20 @@ pub(crate) fn retry(model: &mut Model) -> Cmd {
         active.is_playing = true;
         active.error = None;
     }
-    request(model, retry.playlist_id, retry.anchor, session).and(render())
+    request(model, retry.source, retry.anchor, session).and(render())
 }
 
-fn request(model: &mut Model, playlist_id: String, anchor: Anchor, session: u32) -> Cmd {
+fn request(model: &mut Model, source: EpisodeSource, anchor: Anchor, session: u32) -> Cmd {
     model.playlist_play_seq += 1;
     let seq = model.playlist_play_seq;
-    let subscription_ids = required_shows(&playlist_graph(model), &playlist_id).ids();
+    let subscription_ids = match &source {
+        EpisodeSource::Playlist { id } => required_shows(&playlist_graph(model), id).ids(),
+        EpisodeSource::Subscription { id } => Some(vec![id.clone()]),
+    };
     model.advance = Some(Advance {
         seq,
         session,
-        playlist_id,
+        source,
         anchor,
         next: None,
         autoplay: true,
@@ -140,12 +155,9 @@ fn current(model: &Model, seq: u32) -> Option<Advance> {
         .filter(|a| a.seq == seq && player::is_current(model, a.session))
 }
 
-fn fail(model: &mut Model, playlist_id: String, anchor: Anchor) -> Cmd {
+fn fail(model: &mut Model, source: EpisodeSource, anchor: Anchor) -> Cmd {
     model.advance = None;
-    model.advance_retry = Some(AdvanceRetry {
-        playlist_id,
-        anchor,
-    });
+    model.advance_retry = Some(AdvanceRetry { source, anchor });
     player::wait_after_failed_advance(model, COULDNT_LOAD)
 }
 
@@ -156,37 +168,15 @@ pub(crate) fn on_episodes_read(model: &mut Model, seq: u32, result: StorageResul
         return Command::done();
     };
     let StorageResult::ResolverEpisodes(rows) = result else {
-        return fail(model, advance.playlist_id, advance.anchor);
+        return fail(model, advance.source, advance.anchor);
     };
-    let library = Library::from_rows(all_playlists(model).cloned(), library_order(model), rows);
-    let Ok(list) = resolve_anchored(&library, &advance.playlist_id, Some(&advance.anchor)) else {
-        return fail(model, advance.playlist_id, advance.anchor);
+    let next = match &advance.source {
+        EpisodeSource::Playlist { id } => playlist_successor(model, id, rows, &advance),
+        EpisodeSource::Subscription { id } => Ok(show_successor(model, id, rows, &advance)),
     };
-    // "Next" is the one after the finished copy, or with "From the top" the first episode of
-    // the list that is not played. Either way the finished copy has to still be in the list:
-    // one that left it for a list change ends playback (ADR-0049). The setting is the active
-    // playlist's own, else the global one, and does not follow the route (ADR-0044).
-    let next_episode = settings::resolve(
-        model
-            .playlist_settings
-            .get(&advance.playlist_id)
-            .into_iter()
-            .chain([&model.global_settings]),
-    )
-    .next_episode;
-    let finished = advance.anchor.episode_id().to_string();
-    let next = list
-        .iter()
-        .position(|o| advance.anchor.is_occurrence(o))
-        .and_then(|i| match next_episode {
-            NextEpisode::PlayNext => list.get(i + 1),
-            // The finished episode counts as played, every copy of it: it has not been marked
-            // yet, and picking it again would replay the first episode for ever.
-            NextEpisode::FromTheTop => list.iter().find(|o| {
-                o.episode.id != finished && o.episode.playback_status != PlaybackStatus::Played
-            }),
-        })
-        .map(|o| (o.episode.id.clone(), o.playback_route()));
+    let Ok(next) = next else {
+        return fail(model, advance.source, advance.anchor);
+    };
     let Some((episode_id, route)) = next else {
         // Nothing follows it, or its copy is no longer in the list: playback ends.
         return player::complete(model);
@@ -202,6 +192,98 @@ pub(crate) fn on_episodes_read(model: &mut Model, seq: u32, result: StorageResul
     )
 }
 
+/// What follows the finished episode in a playlist, and the route it is reached by: `Err` when
+/// the playlist cannot be resolved, `Ok(None)` when nothing follows (ADR-0049).
+fn playlist_successor(
+    model: &Model,
+    playlist_id: &str,
+    rows: Vec<ResolverEpisode>,
+    advance: &Advance,
+) -> Result<Option<(String, PlaybackRoute)>, ()> {
+    let library = Library::from_rows(all_playlists(model).cloned(), library_order(model), rows);
+    let list = resolve_anchored(&library, playlist_id, Some(&advance.anchor)).map_err(|_| ())?;
+    // "Next" is the one after the finished copy, or with "From the top" the first episode of
+    // the list that is not played. Either way the finished copy has to still be in the list:
+    // one that left it for a list change ends playback (ADR-0049). The setting is the active
+    // playlist's own, else the global one, and does not follow the route (ADR-0044).
+    let next_episode = settings::resolve(
+        model
+            .playlist_settings
+            .get(playlist_id)
+            .into_iter()
+            .chain([&model.global_settings]),
+    )
+    .next_episode;
+    let finished = advance.anchor.episode_id().to_string();
+    Ok(list
+        .iter()
+        .position(|o| advance.anchor.is_occurrence(o))
+        .and_then(|i| match next_episode {
+            NextEpisode::PlayNext => list.get(i + 1),
+            // The finished episode counts as played, every copy of it: it has not been marked
+            // yet, and picking it again would replay the first episode for ever.
+            NextEpisode::FromTheTop => list.iter().find(|o| {
+                o.episode.id != finished && o.episode.playback_status != PlaybackStatus::Played
+            }),
+        })
+        .map(|o| (o.episode.id.clone(), o.playback_route())))
+}
+
+/// What follows the finished episode in a show's implicit playlist (ADR-0028): the show's
+/// episodes in its Episode order, with no filters, so played episodes are in the list and
+/// "Play next" goes down it. "From the top" takes the first one not played, the finished
+/// episode counting as played. The show's Next episode setting is used, else the global one
+/// (ADR-0044). A show is the whole route, so the successor has none. Nothing follows, or the
+/// finished episode is no longer in the show: `None`, and playback ends.
+fn show_successor(
+    model: &Model,
+    show_id: &str,
+    rows: Vec<ResolverEpisode>,
+    advance: &Advance,
+) -> Option<(String, PlaybackRoute)> {
+    let order = settings::episode_order_for(model, show_id);
+    let mut list: Vec<&ResolverEpisode> = rows
+        .iter()
+        .filter(|e| e.subscription_id == show_id)
+        .collect();
+    // Dates and titles tie, so the id decides: the same list every time it is read.
+    match order {
+        EpisodeSortOrder::PubDateDesc => list.sort_by(|a, b| {
+            (a.pub_date.is_none(), Reverse(a.pub_date), &a.id).cmp(&(
+                b.pub_date.is_none(),
+                Reverse(b.pub_date),
+                &b.id,
+            ))
+        }),
+        EpisodeSortOrder::PubDateAsc => list.sort_by(|a, b| {
+            (a.pub_date.is_none(), a.pub_date, &a.id).cmp(&(
+                b.pub_date.is_none(),
+                b.pub_date,
+                &b.id,
+            ))
+        }),
+        EpisodeSortOrder::TitleAsc => list
+            .sort_by(|a, b| (a.title.to_lowercase(), &a.id).cmp(&(b.title.to_lowercase(), &b.id))),
+    }
+    let next_episode = settings::resolve(
+        model
+            .subscription_settings
+            .get(show_id)
+            .into_iter()
+            .chain([&model.global_settings]),
+    )
+    .next_episode;
+    let finished = advance.anchor.episode_id();
+    let at = list.iter().position(|e| e.id == finished)?;
+    let next = match next_episode {
+        NextEpisode::PlayNext => list.get(at + 1),
+        NextEpisode::FromTheTop => list
+            .iter()
+            .find(|e| e.id != finished && e.playback_status != PlaybackStatus::Played),
+    }?;
+    Some((next.id.clone(), PlaybackRoute::default()))
+}
+
 /// The successor has been read whole: mark the finished episode played and start it.
 pub(crate) fn on_episode_fetched(model: &mut Model, seq: u32, result: StorageResult) -> Cmd {
     let Some(advance) = current(model, seq) else {
@@ -209,7 +291,7 @@ pub(crate) fn on_episode_fetched(model: &mut Model, seq: u32, result: StorageRes
     };
     let (StorageResult::Episode(mut next), Some((_, route))) = (result, advance.next.clone())
     else {
-        return fail(model, advance.playlist_id, advance.anchor);
+        return fail(model, advance.source, advance.anchor);
     };
     // The successor was read before the finished episode is marked played. When it is another
     // copy of that same episode (Deduplicate off) what was read is the old, in-progress state,
@@ -222,9 +304,7 @@ pub(crate) fn on_episode_fetched(model: &mut Model, seq: u32, result: StorageRes
         next.playback_status = PlaybackStatus::Played;
         next.playback_position_secs = Some(0);
     }
-    let source = EpisodeSource::Playlist {
-        id: advance.playlist_id,
-    };
+    let source = advance.source;
     let settled = player::settle_finished(model);
     settled.and(player::start_episode(
         model,
