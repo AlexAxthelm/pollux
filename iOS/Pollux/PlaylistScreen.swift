@@ -61,6 +61,8 @@ struct PlaylistScreen: View {
             if let notice {
                 NoticeBanner(message: notice)
             }
+            // A playlist's settings are written when its editor saves, which can be from this page.
+            SettingsSaveNotice(core: core)
             Divider()
             content
         }

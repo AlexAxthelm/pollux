@@ -18,6 +18,8 @@ struct SubscriptionDetailScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+            // The Sort menu on this page writes the show's Episode order.
+            SettingsSaveNotice(core: core)
             Divider()
             content
         }

@@ -43,9 +43,11 @@ struct NoticeBanner: View {
 }
 
 /// The notice while a settings write has failed (US-0236): the change works for now but may be gone
-/// at the next launch, and "Try again" writes it again. It is on the library and on the settings
-/// pages, since a write can fail after the screen that made the change has closed (a playlist's
-/// settings are written when it is saved). Nothing is shown otherwise.
+/// at the next launch, and "Try again" writes it again. It is on every screen that can make a
+/// settings write: the library, the settings pages, a playlist's page (its editor saves from
+/// there) and a show's page (its Sort menu writes the show's order). A write can fail after the
+/// screen that made the change has closed, so it is shown where the listener is. Nothing is shown
+/// otherwise.
 struct SettingsSaveNotice: View {
     @ObservedObject var core: Core
 

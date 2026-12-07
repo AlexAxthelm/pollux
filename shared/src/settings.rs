@@ -2150,6 +2150,36 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_write_of_the_show_pages_sort_tells_the_user_and_the_order_stays() {
+        use crate::domain::{EpisodeSortOrder, Subscription};
+        let mut model = ready_model();
+        model.selected_subscription = Some(Subscription {
+            id: "a".into(),
+            feed_url: "https://example.com/a.rss".into(),
+            title: "A".into(),
+            artwork_url: None,
+            description: None,
+            last_refreshed: None,
+            created_at: 0,
+            etag: None,
+            last_modified: None,
+            last_refresh_error: None,
+            retry_after_until: None,
+        });
+        send(
+            &mut model,
+            Event::SetEpisodeSort(EpisodeSortOrder::PubDateAsc),
+        );
+        send(
+            &mut model,
+            write_answered(SettingsScope::Subscription("a".into()), failed()),
+        );
+        // The page that made the change is still the one open, and it is told.
+        assert_eq!(save_error(&model).as_deref(), Some(COULDNT_SAVE));
+        assert_eq!(episode_order_for(&model, "a"), EpisodeSortOrder::PubDateAsc);
+    }
+
+    #[test]
     fn the_view_model_carries_the_notice() {
         use crux_core::App;
         let mut model = ready_model();
