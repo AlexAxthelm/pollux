@@ -344,3 +344,154 @@ fn a_preview_waiting_for_a_read_that_fails_says_so_and_the_editor_works_on() {
         .iter()
         .any(|op| matches!(op, StorageOperation::ListEpisodesForResolution { .. })));
 }
+
+/// What an edit costs in the editor over a very large library, with the preview open and
+/// without it: every structural edit resolves the whole draft inside `update`, and with the
+/// preview open it also builds the list of every episode (an id and a route each). Not
+/// pass/fail: run with
+/// `cargo test -p shared --release -- --ignored --nocapture measure_` and read the numbers.
+#[test]
+#[ignore = "measurement, run by hand"]
+fn measure_an_edit_with_the_preview_open() {
+    use std::time::Instant;
+    const SHOWS: usize = 200;
+    const PER_SHOW: usize = 500;
+    let mut model = Model::default();
+    for s in 0..SHOWS {
+        model.subscriptions.push(crate::domain::Subscription {
+            id: format!("show{s:03}"),
+            feed_url: format!("https://example.com/{s}.rss"),
+            title: format!("Show {s:03}"),
+            artwork_url: None,
+            description: None,
+            last_refreshed: None,
+            created_at: 0,
+            etag: None,
+            last_modified: None,
+            last_refresh_error: None,
+            retry_after_until: None,
+        });
+    }
+    let rows: Vec<ResolverEpisode> = (0..SHOWS * PER_SHOW)
+        .map(|i| {
+            let mut r = row(
+                &format!("ep{i:06}"),
+                i64::try_from(i).expect("small"),
+                if i % 3 == 0 {
+                    PlaybackStatus::Played
+                } else {
+                    PlaybackStatus::Unplayed
+                },
+            );
+            r.subscription_id = format!("show{:03}", i % SHOWS);
+            r
+        })
+        .collect();
+    println!("library: {} episodes in {SHOWS} shows", rows.len());
+
+    send(&mut model, Event::NewPlaylist);
+    send(
+        &mut model,
+        Event::ChoosePlaylistSources {
+            picker: SourcePicker::Shows,
+            chosen: vec![PlaylistSource::AllShows],
+        },
+    );
+    let seq = model.playlist_editor.as_ref().map_or(0, |e| e.counts_seq);
+    let t = Instant::now();
+    send(
+        &mut model,
+        Event::PlaylistEditorEpisodesRead {
+            seq,
+            result: Box::new(StorageResult::ResolverEpisodes(rows)),
+        },
+    );
+    println!("first counts, no preview:           {:?}", t.elapsed());
+
+    let time = |model: &mut Model, label: &str, event: Event| {
+        let t = Instant::now();
+        send(model, event);
+        println!("{label:<36}{:?}", t.elapsed());
+    };
+    let view_cost = |model: &Model, label: &str| {
+        let runs = 20;
+        let t = Instant::now();
+        for _ in 0..runs {
+            std::hint::black_box(Pollux.view(model));
+        }
+        let build = t.elapsed() / runs;
+        let json = serde_json::to_string(&super::view(model).expect("open")).expect("serializes");
+        println!(
+            "{label:<36}{build:?} to build, {} KB as JSON",
+            json.len() / 1024
+        );
+    };
+
+    for round in ["preview closed", "preview open"] {
+        println!("--- {round}");
+        if round == "preview open" {
+            time(&mut model, "show the preview:", Event::ShowPlaylistPreview);
+        }
+        time(
+            &mut model,
+            "add a rule (structural edit):",
+            Event::AddPlaylistRule {
+                kind: RuleKind::FirstN,
+            },
+        );
+        time(
+            &mut model,
+            "remove it again:",
+            Event::RemovePlaylistRule { index: 1 },
+        );
+        time(
+            &mut model,
+            "add a status rule:",
+            Event::AddPlaylistRule {
+                kind: RuleKind::PlaybackStatus,
+            },
+        );
+        time(
+            &mut model,
+            "add a first-N rule:",
+            Event::AddPlaylistRule {
+                kind: RuleKind::FirstN,
+            },
+        );
+        // The rule just added is the last one.
+        let last = model
+            .playlist_editor
+            .as_ref()
+            .map_or(0, |e| e.draft.rules.len().saturating_sub(1));
+        let last = u32::try_from(last).expect("small");
+        // Typing changes the values at once and counts nothing; the pause then resolves once.
+        time(
+            &mut model,
+            "type its value (no count):",
+            Event::SetPlaylistRule {
+                index: last,
+                rule: PlaylistRule::FirstN {
+                    count: 25,
+                    polarity: Polarity::Include,
+                },
+            },
+        );
+        assert!(super::view(&model).expect("open").sources_count.is_none());
+        time(
+            &mut model,
+            "settle after typing (resolve):",
+            Event::ResolvePlaylistDraft,
+        );
+        time(
+            &mut model,
+            "remove the first-N rule:",
+            Event::RemovePlaylistRule { index: last },
+        );
+        time(
+            &mut model,
+            "rename (not counted):",
+            Event::RenamePlaylistDraft("Measured".into()),
+        );
+        view_cost(&model, "editor view after the edits:");
+    }
+}
