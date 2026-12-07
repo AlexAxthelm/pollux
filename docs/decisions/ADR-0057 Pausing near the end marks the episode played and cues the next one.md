@@ -1,6 +1,6 @@
 ---
 type: decision
-status: draft
+status: rejected
 feature:
   - "[[player-progress]]"
   - "[[playlists-playback]]"
@@ -13,7 +13,7 @@ related:
 ---
 # Pausing near the end marks the episode played and cues the next one
 
-*Draft: a considered alternative to [[ADR-0052 Pausing near the end does not mark an episode played]], which stands until this is decided. Recorded so it is not lost.*
+*Rejected: a considered alternative to [[ADR-0052 Pausing near the end does not mark an episode played]], which stands and is what the player does. The downsides below, above all an accidental pause losing the episode's place with no undo, outweigh the small cost ADR-0052 accepts, and no undo is designed. Kept so the idea and its reasons are not lost; it can be reopened with an undo.*
 
 ## Context
 
@@ -21,7 +21,7 @@ related:
 
 ## Decision
 
-Not yet decided. The shape, if chosen:
+Not chosen. The shape it would have had:
 
 - An **explicit** pause (the pause button, the lock screen, headphone controls) within the played tolerance of the end marks the episode played, as at its end, and the playlist moves on as it does at an end ([[ADR-0049 Playback moves on to whatever follows the finished episode in the re-resolved playlist]]), with one difference: **the next episode is cued, paused, and not started**, because the listener has just asked for silence.
 - System pauses (a call, Siri, unplugged headphones) are unchanged: they keep the episode and its place.
@@ -50,4 +50,4 @@ Judged by how much is lost with no way back, 1 and 2 matter most; 4 and 5 are mo
 
 - Without an undo this is the version that bites people; with one, it is a reasonable design. If chosen, it supersedes [[ADR-0052 Pausing near the end does not mark an episode played]] and revisits the pause rule in [[ADR-0002 Played is decided when the listener leaves an episode]].
 - Building it is small: `pause` would mark the episode played and run the advance with autoplay off (the advance in `playlist_advance.rs` starts the next episode, so it needs a flag for that), and the undo needs the previous position kept until it expires.
-- Until it is decided, ADR-0052 is what the player does.
+- ADR-0052 is what the player does.

@@ -73,7 +73,7 @@ Properties that hold links must be quoted: `feature: ["[[bookmarks]]"]`.
 | all | `type`: `feature`, `user-story`, `decision`, `bug`, `policy` or `reference` |
 | feature | `status`, `priority` (low/mid/high), `area`, `depends` (list of links), `parent` (link, for sub-features) |
 | user-story | `status`, `feature` (list of links), `related` (list of links) |
-| decision | `status` (`draft` → `accepted` → `superseded`), `feature` (list of links), `related` (list of links); body is Context, Decision, Consequences |
+| decision | `status` (`draft` → `accepted` → `superseded`, or `rejected` for a draft that was considered and not chosen), `feature` (list of links), `related` (list of links); body is Context, Decision, Consequences |
 | bug | `status`, `feature` (list of links to the feature or features affected), `related` (list of links); body is a title, what happens, and steps to reproduce |
 | policy, reference | `type` only |
 
