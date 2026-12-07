@@ -1946,3 +1946,123 @@ fn what_plays_after_an_episode_is_the_row_below_it_on_the_page_for_every_order()
         }
     }
 }
+
+// --- A move-on starts from what the listener last asked for (06-02) ---
+
+fn pause_effects(model: &mut Model) -> Vec<Effect> {
+    send(model, Event::Pause)
+}
+
+fn load_autoplay(effects: &[Effect]) -> Vec<bool> {
+    player_ops(effects)
+        .into_iter()
+        .filter_map(|op| match op {
+            PlayerOperation::Load { autoplay, .. } => Some(autoplay),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A model with a playlist episode playing, then paused, then scrubbed to its end.
+fn paused_then_seeked_to_the_end_of_a_playlist_episode() -> Model {
+    let mut model = plain();
+    playing(&mut model, "p", "a3", "a", &three());
+    // The engine reported the real length.
+    model
+        .active_playback
+        .as_mut()
+        .expect("playing")
+        .episode
+        .duration_secs = Some(600);
+    pause_effects(&mut model);
+    send(&mut model, Event::SeekTo(600));
+    model
+}
+
+#[test]
+fn finishing_a_paused_playlist_episode_cues_its_successor_paused() {
+    let mut model = paused_then_seeked_to_the_end_of_a_playlist_episode();
+    assert!(model.advance.as_ref().is_some_and(|a| !a.autoplay));
+    read(&mut model, three());
+    let effects = fetched(&mut model, full("a2", "a"));
+    assert_eq!(load_autoplay(&effects), vec![false]);
+    assert!(!model.active_playback.as_ref().expect("a2").is_playing);
+}
+
+#[test]
+fn a_second_pause_during_the_read_changes_nothing() {
+    let mut model = paused_then_seeked_to_the_end_of_a_playlist_episode();
+    pause_effects(&mut model);
+    read(&mut model, three());
+    let effects = fetched(&mut model, full("a2", "a"));
+    assert_eq!(load_autoplay(&effects), vec![false]);
+}
+
+#[test]
+fn a_play_during_the_read_asks_for_sound() {
+    let mut model = paused_then_seeked_to_the_end_of_a_playlist_episode();
+    send(&mut model, Event::Play);
+    read(&mut model, three());
+    let effects = fetched(&mut model, full("a2", "a"));
+    assert_eq!(load_autoplay(&effects), vec![true]);
+}
+
+#[test]
+fn skipping_forward_to_the_end_of_a_paused_episode_cues_the_successor_paused() {
+    let mut model = plain();
+    playing(&mut model, "p", "a3", "a", &three());
+    {
+        let active = model.active_playback.as_mut().expect("playing");
+        active.episode.duration_secs = Some(600);
+        active.position_secs = 590;
+    }
+    pause_effects(&mut model);
+    send(&mut model, Event::SkipForward);
+    assert!(model.advance.as_ref().is_some_and(|a| !a.autoplay));
+    read(&mut model, three());
+    let effects = fetched(&mut model, full("a2", "a"));
+    assert_eq!(load_autoplay(&effects), vec![false]);
+}
+
+#[test]
+fn finishing_a_restored_paused_episode_cues_its_successor_paused() {
+    let mut model = plain();
+    playing(&mut model, "p", "a3", "a", &three());
+    {
+        let active = model.active_playback.as_mut().expect("playing");
+        active.episode.duration_secs = Some(600);
+        // As after a cold start: restored paused, nothing loaded into the engine yet.
+        active.is_playing = false;
+        active.loaded = false;
+    }
+    send(&mut model, Event::SeekTo(600));
+    read(&mut model, three());
+    let effects = fetched(&mut model, full("a2", "a"));
+    assert_eq!(load_autoplay(&effects), vec![false]);
+}
+
+#[test]
+fn a_show_episode_finished_while_paused_cues_its_successor_paused() {
+    let mut model = show_model("a3");
+    model
+        .active_playback
+        .as_mut()
+        .expect("playing")
+        .episode
+        .duration_secs = Some(600);
+    pause_effects(&mut model);
+    send(&mut model, Event::SeekTo(600));
+    read(&mut model, three());
+    let effects = fetched(&mut model, full("a2", "a"));
+    assert_eq!(load_autoplay(&effects), vec![false]);
+}
+
+#[test]
+fn an_episode_that_ends_while_playing_still_starts_its_successor_playing() {
+    let mut model = plain();
+    playing(&mut model, "p", "a3", "a", &three());
+    ended(&mut model);
+    read(&mut model, three());
+    let effects = fetched(&mut model, full("a2", "a"));
+    assert_eq!(load_autoplay(&effects), vec![true]);
+}

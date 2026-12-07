@@ -568,3 +568,132 @@ fn a_press_made_while_the_settings_load_is_pending_waits_for_it() {
     assert!(storage_ops(&effects).is_empty());
     assert_eq!(model.deferred_playback.len(), 1);
 }
+
+// --- The listener's play/pause intent while a start is still reading (06-01) ---
+
+fn is_playing(model: &Model) -> bool {
+    model.active_playback.as_ref().is_some_and(|a| a.is_playing)
+}
+
+fn loads_with_autoplay(effects: &[Effect]) -> Vec<bool> {
+    player_ops(effects)
+        .into_iter()
+        .filter_map(|op| match op {
+            PlayerOperation::Load { autoplay, .. } => Some(autoplay),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_pause_while_a_playlist_start_is_reading_cues_it_paused_after_the_resolution() {
+    let mut model = model_with(vec![
+        playlist("p", vec![show("a")]),
+        playlist("q", vec![show("b")]),
+    ]);
+    playing(&mut model, "p", "a1", "a", vec![row("a1", "a", 10)]);
+    let seq = press(&mut model, "q", None, None);
+
+    send(&mut model, Event::Pause);
+    answer_read(&mut model, seq, vec![row("b1", "b", 10)]);
+    let effects = answer_fetch(&mut model, seq, full("b1", "b"));
+
+    assert_eq!(active_id(&model), Some("b1"));
+    assert!(!is_playing(&model));
+    assert_eq!(loads_with_autoplay(&effects), vec![false]);
+}
+
+#[test]
+fn a_pause_between_the_two_reads_cues_it_paused_too() {
+    let mut model = model_with(vec![
+        playlist("p", vec![show("a")]),
+        playlist("q", vec![show("b")]),
+    ]);
+    playing(&mut model, "p", "a1", "a", vec![row("a1", "a", 10)]);
+    let seq = press(&mut model, "q", None, None);
+    answer_read(&mut model, seq, vec![row("b1", "b", 10)]);
+
+    send(&mut model, Event::Pause);
+    let effects = answer_fetch(&mut model, seq, full("b1", "b"));
+
+    assert_eq!(loads_with_autoplay(&effects), vec![false]);
+    assert!(!is_playing(&model));
+}
+
+#[test]
+fn a_system_interruption_while_a_start_is_reading_cues_it_paused() {
+    let mut model = model_with(vec![
+        playlist("p", vec![show("a")]),
+        playlist("q", vec![show("b")]),
+    ]);
+    playing(&mut model, "p", "a1", "a", vec![row("a1", "a", 10)]);
+    let seq = press(&mut model, "q", None, None);
+
+    send(&mut model, Event::Interrupted { resumable: true });
+    answer_read(&mut model, seq, vec![row("b1", "b", 10)]);
+    let effects = answer_fetch(&mut model, seq, full("b1", "b"));
+
+    assert_eq!(loads_with_autoplay(&effects), vec![false]);
+    // The interruption ending does not start what the listener did not choose to hear.
+    send(
+        &mut model,
+        Event::InterruptionEnded {
+            should_resume: true,
+        },
+    );
+    assert!(!is_playing(&model));
+}
+
+#[test]
+fn a_pause_with_nothing_playing_still_cues_the_start_paused() {
+    let mut model = model_with(vec![playlist("q", vec![show("b")])]);
+    let seq = press(&mut model, "q", None, None);
+
+    send(&mut model, Event::Pause);
+    send(&mut model, Event::Interrupted { resumable: false });
+    answer_read(&mut model, seq, vec![row("b1", "b", 10)]);
+    let effects = answer_fetch(&mut model, seq, full("b1", "b"));
+
+    assert_eq!(loads_with_autoplay(&effects), vec![false]);
+}
+
+#[test]
+fn a_play_after_the_pause_takes_back_the_request_for_silence() {
+    let mut model = model_with(vec![
+        playlist("p", vec![show("a")]),
+        playlist("q", vec![show("b")]),
+    ]);
+    playing(&mut model, "p", "a1", "a", vec![row("a1", "a", 10)]);
+    let seq = press(&mut model, "q", None, None);
+
+    send(&mut model, Event::Pause);
+    send(&mut model, Event::Play);
+    answer_read(&mut model, seq, vec![row("b1", "b", 10)]);
+    let effects = answer_fetch(&mut model, seq, full("b1", "b"));
+
+    assert_eq!(loads_with_autoplay(&effects), vec![true]);
+    assert!(is_playing(&model));
+}
+
+#[test]
+fn a_start_nobody_interrupts_still_plays() {
+    let mut model = model_with(vec![playlist("q", vec![show("b")])]);
+    let seq = press(&mut model, "q", None, None);
+    answer_read(&mut model, seq, vec![row("b1", "b", 10)]);
+    let effects = answer_fetch(&mut model, seq, full("b1", "b"));
+    assert_eq!(loads_with_autoplay(&effects), vec![true]);
+    assert!(is_playing(&model));
+}
+
+#[test]
+fn a_pause_does_not_carry_over_to_the_next_request() {
+    let mut model = model_with(vec![playlist("q", vec![show("b")])]);
+    let first = press(&mut model, "q", None, None);
+    send(&mut model, Event::Pause);
+    // The listener asks again: that is a new request for sound.
+    let second = press(&mut model, "q", None, None);
+    assert_ne!(first, second);
+    answer_read(&mut model, second, vec![row("b1", "b", 10)]);
+    let effects = answer_fetch(&mut model, second, full("b1", "b"));
+    assert_eq!(loads_with_autoplay(&effects), vec![true]);
+}

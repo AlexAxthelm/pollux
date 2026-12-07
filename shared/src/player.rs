@@ -448,6 +448,10 @@ pub(crate) fn start_episode(
 
 /// Resumes the active episode, rewinding slightly for context.
 pub(crate) fn play(model: &mut Model) -> Cmd {
+    // A playlist start still reading: Play takes back an earlier request for silence.
+    if let Some(pending) = model.playlist_play.as_mut() {
+        pending.autoplay = true;
+    }
     // The episode has ended and a move-on is reading: what the listener asks for is whether the
     // successor starts, and the finished episode is not played again. A Play that follows a Pause
     // (or an interruption) during the read takes back the request for silence.
@@ -516,12 +520,22 @@ pub(crate) fn play(model: &mut Model) -> Cmd {
     }
 }
 
+/// A Pause or an interruption while a playlist start is still reading: the episode, when it
+/// arrives, is cued paused and not started (06-01). It applies whether or not anything is
+/// playing now, since the start would otherwise begin sound the listener has just stopped.
+fn cue_pending_start_paused(model: &mut Model) {
+    if let Some(pending) = model.playlist_play.as_mut() {
+        pending.autoplay = false;
+    }
+}
+
 /// An explicit pause (the pause button, the lock screen, headphone controls). It saves the
 /// place and nothing else, wherever the episode is, the last seconds included: pausing near
 /// the end does not mark the episode played or clear its context, so Play resumes it and, from
 /// a playlist, carries on in the playlist (ADR-0052). An episode is marked played when it ends,
 /// or when the listener starts something else within the played tolerance (`leave_for_another`).
 pub(crate) fn pause(model: &mut Model) -> Cmd {
+    cue_pending_start_paused(model);
     let Some(active) = model.active_playback.as_mut() else {
         return Command::done();
     };
@@ -550,6 +564,7 @@ pub(crate) fn pause(model: &mut Model) -> Cmd {
 /// resume and play out the final seconds. When `resumable`, the end of the interruption
 /// may resume it (see `on_interruption_ended`); a route change never does.
 pub(crate) fn interrupt(model: &mut Model, resumable: bool) -> Cmd {
+    cue_pending_start_paused(model);
     let Some(active) = model.active_playback.as_mut() else {
         return Command::done();
     };

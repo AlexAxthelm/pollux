@@ -61,8 +61,10 @@ pub struct Advance {
     pub anchor: Anchor,
     /// The episode that follows, and the route it was reached by, once the list is resolved.
     pub next: Option<(String, PlaybackRoute)>,
-    /// Whether the successor starts playing. True until the listener pauses (or the system
-    /// does) while the reads are out, so a late answer cannot undo a request for silence.
+    /// Whether the successor starts playing. It begins as what the listener last asked for
+    /// (playing at a natural end, paused after a scrub or skip to the end while paused), and a
+    /// Pause or an interruption while the reads are out makes it false, so a late answer cannot
+    /// undo a request for silence. A Play takes that back.
     pub autoplay: bool,
 }
 
@@ -133,7 +135,10 @@ fn request(model: &mut Model, source: EpisodeSource, anchor: Anchor, session: u3
         source,
         anchor,
         next: None,
-        autoplay: true,
+        // From what the listener last asked for: an episode that ends while playing carries
+        // on playing, one finished while paused (a scrub or skip to its end) cues its
+        // successor paused. A retry through Play has already marked the player playing.
+        autoplay: model.active_playback.as_ref().is_none_or(|a| a.is_playing),
     });
     Command::request_from_shell(StorageOperation::ListEpisodesForResolution { subscription_ids })
         .then_send(move |result| Event::AdvanceEpisodesRead {

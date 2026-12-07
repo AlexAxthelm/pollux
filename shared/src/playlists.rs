@@ -68,6 +68,10 @@ pub struct PendingPlaylistPlay {
     /// Set once the playlist has been resolved: the occurrence to start, and the route it was
     /// reached by.
     pub chosen: Option<(String, PlaybackRoute)>,
+    /// Whether the episode starts playing when it is ready. True when the request is made (it
+    /// is a request for sound), and false from a Pause or an interruption while it reads, until
+    /// a Play takes that back, so a late answer cannot start audio the listener has stopped.
+    pub autoplay: bool,
 }
 
 /// Asks storage for every saved playlist. A metadata read, safe on a background launch.
@@ -226,6 +230,7 @@ pub(crate) fn play_from_playlist(
         episode_id,
         route,
         chosen: None,
+        autoplay: true,
     });
     Command::request_from_shell(StorageOperation::ListEpisodesForResolution { subscription_ids })
         .then_send(move |result| Event::PlaylistEpisodesRead {
@@ -305,7 +310,7 @@ pub(crate) fn on_episode_fetched(model: &mut Model, seq: u32, result: StorageRes
     if is_active {
         return player::resume_in_context(model, source, route);
     }
-    player::start_episode(model, episode, source, route, true)
+    player::start_episode(model, episode, source, route, request.autoplay)
 }
 
 #[cfg(test)]
