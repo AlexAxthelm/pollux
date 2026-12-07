@@ -231,6 +231,10 @@ pub enum Unreadable {
     Rule(serde_json::Error),
     /// A source of a kind this build does not know.
     Source(String),
+    /// Two sources share an id, which a playback route could not tell apart. The database's
+    /// primary key rules this out, so it means damaged data, but it is checked on loading as it is
+    /// on saving (`to_stored`) rather than left to fail at the next save.
+    DuplicateSourceId(String),
 }
 
 impl Unreadable {
@@ -239,6 +243,10 @@ impl Unreadable {
         let part = match self {
             Unreadable::Rule(_) => "a rule",
             Unreadable::Source(_) => "a source",
+            Unreadable::DuplicateSourceId(_) => {
+                return "Can't be loaded: two of its sources share an id, so it looks damaged."
+                    .to_string();
+            }
         };
         format!(
             "Can't be loaded: it has {part} this version of Pollux doesn't know. A newer version may open it."
@@ -300,6 +308,12 @@ impl Playlist {
     pub fn from_stored(stored: &StoredPlaylist) -> Result<Playlist, Unreadable> {
         if let Some(kind) = stored.unread_sources.first() {
             return Err(Unreadable::Source(kind.clone()));
+        }
+        let mut seen = std::collections::HashSet::new();
+        for entry in &stored.sources {
+            if !seen.insert(entry.id.as_str()) {
+                return Err(Unreadable::DuplicateSourceId(entry.id.clone()));
+            }
         }
         Ok(Playlist {
             id: stored.id.clone(),

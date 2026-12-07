@@ -9,8 +9,9 @@
 //! An edit is recorded by wrapping it (`tracked`), and only if it changed something, so one that
 //! does nothing (a rule that is not there, the same value) is not a step. **Typing and stepping
 //! are one step:** consecutive edits with the same key (the name, one rule's values) merge into the
-//! one step, so Undo takes back what was typed since the last pause in editing rather than one
-//! letter. Any other edit, an undo or a redo ends the run.
+//! one step, so Undo takes back the whole run of typing rather than one letter. There is no
+//! notion of a pause: the run lasts until a different edit (another key), an undo or a redo, so
+//! name edits made minutes apart with nothing else edited between them are still one step.
 
 use crux_core::{render::render, Command};
 

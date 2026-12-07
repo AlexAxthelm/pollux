@@ -430,6 +430,26 @@ mod tests {
     }
 
     #[test]
+    fn a_playlist_whose_sources_share_an_id_is_unreadable_and_says_it_looks_damaged() {
+        let mut model = Model::default();
+        let mut damaged = stored("b", "Damaged", vec![]);
+        let entry = damaged.sources[0].clone();
+        damaged.sources.push(entry);
+        let _ = Pollux.update(
+            Event::PlaylistsLoaded(Box::new(StorageResult::Playlists(vec![damaged]))),
+            &mut model,
+        );
+        assert!(model.playlists.is_empty());
+        let listed = Pollux.view(&model).library.playlists;
+        let reason = listed
+            .iter()
+            .find(|p| p.name == "Damaged")
+            .and_then(|p| p.unreadable_reason.clone())
+            .expect("a reason");
+        assert!(reason.contains("damaged"), "{reason}");
+    }
+
+    #[test]
     fn an_unreadable_rule_says_it_is_a_rule() {
         let mut model = Model::default();
         let rows = vec![stored(

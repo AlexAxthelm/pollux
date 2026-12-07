@@ -99,8 +99,13 @@ pub(super) fn prompt(model: &Model) -> Option<LoopPromptView> {
         .looping
         .iter()
         .map(|id| {
-            find_playlist(model, id)
-                .map_or_else(|| "Unknown playlist".to_string(), |p| p.name.clone())
+            let playlist = find_playlist(model, id);
+            // The held choice only names playlists that exist, so this is a regression if it fires.
+            debug_assert!(
+                playlist.is_some(),
+                "a held loop names a playlist that is gone"
+            );
+            playlist.map_or_else(|| "Unknown playlist".to_string(), |p| p.name.clone())
         })
         .collect();
     Some(LoopPromptView {
