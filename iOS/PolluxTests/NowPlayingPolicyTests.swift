@@ -1,7 +1,8 @@
 import App
 import Foundation
-@testable import Pollux
 import Testing
+
+@testable import Pollux
 
 // The lock-screen card runs its own clock from an elapsed time and a rate. Rewriting it
 // resets that clock, so it should be rewritten only when the card's content changes or the
@@ -37,12 +38,12 @@ private func needsPublishing(_ current: PlayerView, since last: NowPlayingPublic
     NowPlayingPolicy.needsPublishing(current, since: last, now: time)
 }
 
-struct NowPlayingPolicyTests {
-    @Test func `the first state is published`() {
+@Suite struct NowPlayingPolicyTests {
+    @Test func theFirstStateIsPublished() {
         #expect(needsPublishing(player(), since: nil, at: 1000))
     }
 
-    @Test func `ordinary playback never rewrites the card`() {
+    @Test func ordinaryPlaybackNeverRewritesTheCard() {
         // A tick a second for ten minutes: the playhead keeps pace with the card's clock.
         let first = player(position: 100)
         let last = published(first, at: 1000)
@@ -53,14 +54,14 @@ struct NowPlayingPolicyTests {
         }
     }
 
-    @Test func `a whole second of jitter is tolerated`() {
+    @Test func aWholeSecondOfJitterIsTolerated() {
         // The core reports truncated whole seconds, so a tick can lag the clock by up to one.
         let last = published(player(position: 100), at: 1000)
         #expect(!needsPublishing(player(position: 101), since: last, at: 1002.9))
         #expect(!needsPublishing(player(position: 103), since: last, at: 1002.1))
     }
 
-    @Test func `pausing and resuming rewrite the card`() {
+    @Test func pausingAndResumingRewriteTheCard() {
         let playing = published(player(playing: true))
         #expect(needsPublishing(player(playing: false), since: playing, at: 1005))
 
@@ -68,7 +69,7 @@ struct NowPlayingPolicyTests {
         #expect(needsPublishing(player(playing: true), since: paused, at: 1005))
     }
 
-    @Test func `a skip or seek rewrites the card`() {
+    @Test func aSkipOrSeekRewritesTheCard() {
         let last = published(player(position: 100), at: 1000)
         // +30 skip a second later.
         #expect(needsPublishing(player(position: 131), since: last, at: 1001))
@@ -76,7 +77,7 @@ struct NowPlayingPolicyTests {
         #expect(needsPublishing(player(position: 86), since: last, at: 1001))
     }
 
-    @Test func `a stall rewrites the card once the gap is noticeable`() {
+    @Test func aStallRewritesTheCardOnceTheGapIsNoticeable() {
         // Buffering: the player says it is playing but the position stands still, so the
         // card's clock runs ahead of it.
         let last = published(player(position: 100), at: 1000)
@@ -84,17 +85,17 @@ struct NowPlayingPolicyTests {
         #expect(needsPublishing(player(position: 100), since: last, at: 1005))
     }
 
-    @Test func `a paused card is left alone however long it stays`() {
+    @Test func aPausedCardIsLeftAloneHoweverLongItStays() {
         let last = published(player(position: 100, playing: false), at: 1000)
         #expect(!needsPublishing(player(position: 100, playing: false), since: last, at: 50000))
     }
 
-    @Test func `scrubbing while paused rewrites the card`() {
+    @Test func scrubbingWhilePausedRewritesTheCard() {
         let last = published(player(position: 100, playing: false), at: 1000)
         #expect(needsPublishing(player(position: 400, playing: false), since: last, at: 1010))
     }
 
-    @Test func `content changes rewrite the card`() {
+    @Test func contentChangesRewriteTheCard() {
         let last = published(player())
         // The real duration arrives once the engine has loaded the file.
         #expect(needsPublishing(player(duration: 3639), since: last, at: 1001))
@@ -104,7 +105,7 @@ struct NowPlayingPolicyTests {
         #expect(needsPublishing(player(skipBack: 10), since: last, at: 1001))
     }
 
-    @Test func `things the card does not show are ignored`() {
+    @Test func thingsTheCardDoesNotShowAreIgnored() {
         let last = published(player())
         #expect(!needsPublishing(player(position: 101, error: "Couldn't start audio"), since: last, at: 1001))
     }

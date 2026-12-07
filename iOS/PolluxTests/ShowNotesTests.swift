@@ -1,12 +1,14 @@
 import Foundation
-@testable import Pollux
 import Testing
+
+@testable import Pollux
 
 /// The HTML reader must run on the main thread, so the whole suite is main-actor.
 @MainActor
 @Suite("ShowNotes")
 struct ShowNotesTests {
-    @Test func `strips tags and decodes entities`() throws {
+
+    @Test func stripsTagsAndDecodesEntities() throws {
         let result = try #require(
             ShowNotesRenderer.attributed(from: "<p>Hello &amp; welcome</p>"),
         )
@@ -15,7 +17,7 @@ struct ShowNotesTests {
         #expect(!plain.contains("<p>"))
     }
 
-    @Test func `preserves links`() throws {
+    @Test func preservesLinks() throws {
         let html = "<p>Visit <a href=\"https://example.com\">the site</a>.</p>"
         let result = try #require(ShowNotesRenderer.attributed(from: html))
 
@@ -26,12 +28,12 @@ struct ShowNotesTests {
         #expect(String(result.characters).contains("the site"))
     }
 
-    @Test func `plain text passes through`() throws {
+    @Test func plainTextPassesThrough() throws {
         let result = try #require(ShowNotesRenderer.attributed(from: "just text"))
         #expect(String(result.characters) == "just text")
     }
 
-    @Test func `collapses trailing block newline`() throws {
+    @Test func collapsesTrailingBlockNewline() throws {
         // The HTML reader appends a newline after a final block; it shouldn't leak
         // into the rendered notes.
         let result = try #require(ShowNotesRenderer.attributed(from: "<p>done</p>"))

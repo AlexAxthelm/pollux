@@ -1,41 +1,43 @@
 import Foundation
-@testable import Pollux
 import Testing
+
+@testable import Pollux
 
 @Suite("SubscribeFlow")
 struct SubscribeFlowTests {
+
     // MARK: In flight
 
-    @Test func `still loading is pending`() {
+    @Test func stillLoadingIsPending() {
         #expect(
             SubscribeFlow.outcome(isSubscribing: true, isLoading: true, error: nil)
-                == .pending,
+                == .pending
         )
     }
 
-    @Test func `still loading with stale error is pending`() {
+    @Test func stillLoadingWithStaleErrorIsPending() {
         #expect(
             SubscribeFlow.outcome(isSubscribing: true, isLoading: true, error: "previous failure")
-                == .pending,
+                == .pending
         )
     }
 
     // MARK: Completion
 
-    @Test func `finished without error succeeds`() {
+    @Test func finishedWithoutErrorSucceeds() {
         #expect(
             SubscribeFlow.outcome(isSubscribing: true, isLoading: false, error: nil)
-                == .succeeded,
+                == .succeeded
         )
     }
 
-    @Test func `finished with error fails`() {
+    @Test func finishedWithErrorFails() {
         #expect(
             SubscribeFlow.outcome(
                 isSubscribing: true,
                 isLoading: false,
                 error: "App Transport Security policy requires the use of a secure connection",
-            ) == .failed,
+            ) == .failed
         )
     }
 
@@ -43,21 +45,21 @@ struct SubscribeFlowTests {
 
     /// `loading` also toggles for the initial library load, which must not
     /// clear a URL the user is part-way through typing.
-    @Test func `not subscribing is pending regardless of loading`() {
+    @Test func notSubscribingIsPendingRegardlessOfLoading() {
         #expect(
             SubscribeFlow.outcome(isSubscribing: false, isLoading: false, error: nil)
-                == .pending,
+                == .pending
         )
         #expect(
             SubscribeFlow.outcome(isSubscribing: false, isLoading: true, error: nil)
-                == .pending,
+                == .pending
         )
     }
 
-    @Test func `not subscribing is pending even when load fails`() {
+    @Test func notSubscribingIsPendingEvenWhenLoadFails() {
         #expect(
             SubscribeFlow.outcome(isSubscribing: false, isLoading: false, error: "db unavailable")
-                == .pending,
+                == .pending
         )
     }
 }

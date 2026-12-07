@@ -1,15 +1,16 @@
 import Foundation
-@testable import Pollux
 import Testing
+
+@testable import Pollux
 
 @Suite("BackgroundRefresh")
 struct BackgroundRefreshTests {
-    @Test func `earliest begin is three hours out`() {
+    @Test func earliestBeginIsThreeHoursOut() {
         let now = Date(timeIntervalSince1970: 1_000_000)
         #expect(BackgroundRefresh.earliestBeginDate(from: now) == now.addingTimeInterval(3 * 3600))
     }
 
-    @Test func `identifier is declared in the app bundle`() throws {
+    @Test func identifierIsDeclaredInTheAppBundle() throws {
         // The system silently refuses to schedule an identifier that isn't declared in
         // Info.plist, so drift between the two would quietly disable background refresh.
         let app = try #require(Bundle(for: Core.self) as Bundle?)

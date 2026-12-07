@@ -1,9 +1,10 @@
 import Foundation
-@testable import Pollux
 import Testing
 
-struct StorageRootTests {
-    @Test func `is the application support directory`() throws {
+@testable import Pollux
+
+@Suite struct StorageRootTests {
+    @Test func isTheApplicationSupportDirectory() throws {
         let root = try #require(StorageRoot.applicationSupport())
         let expected = try #require(
             FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first,
@@ -11,7 +12,7 @@ struct StorageRootTests {
         #expect(root == expected)
     }
 
-    @Test func `downloaded files resolve under it`() throws {
+    @Test func downloadedFilesResolveUnderIt() throws {
         // Playback opens what downloads stored, so a stored (relative) path must resolve to the
         // same place whichever of them does the resolving.
         let root = try #require(StorageRoot.applicationSupport())

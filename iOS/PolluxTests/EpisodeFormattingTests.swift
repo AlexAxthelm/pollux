@@ -1,45 +1,47 @@
 import Foundation
-@testable import Pollux
 import Testing
+
+@testable import Pollux
 
 @Suite("EpisodeFormatting")
 struct EpisodeFormattingTests {
+
     // MARK: Duration
 
-    @Test func `nil duration is nil`() {
+    @Test func nilDurationIsNil() {
         #expect(EpisodeFormatting.formatDuration(nil) == nil)
     }
 
-    @Test func `zero duration is nil`() {
+    @Test func zeroDurationIsNil() {
         #expect(EpisodeFormatting.formatDuration(0) == nil)
     }
 
-    @Test func `sub minute duration shows seconds`() {
+    @Test func subMinuteDurationShowsSeconds() {
         #expect(EpisodeFormatting.formatDuration(30) == "30s")
     }
 
-    @Test func `minutes only duration omits seconds`() {
+    @Test func minutesOnlyDurationOmitsSeconds() {
         #expect(EpisodeFormatting.formatDuration(45 * 60) == "45m")
     }
 
-    @Test func `hours and minutes duration`() {
+    @Test func hoursAndMinutesDuration() {
         // 1h 23m 45s -> "1h 23m" (seconds dropped once we have hours)
         #expect(EpisodeFormatting.formatDuration(UInt32(3600 + 23 * 60 + 45)) == "1h 23m")
     }
 
-    @Test func `whole hour shows zero minutes`() {
+    @Test func wholeHourShowsZeroMinutes() {
         #expect(EpisodeFormatting.formatDuration(2 * 3600) == "2h 0m")
     }
 
     // MARK: Pub date
 
-    @Test func `nil pub date is nil`() {
+    @Test func nilPubDateIsNil() {
         #expect(EpisodeFormatting.formatPubDate(nil) == nil)
     }
 
     /// Exact string is locale-dependent, so assert only that a value produces a
     /// non-empty rendering (the epoch, which is unambiguous across time zones).
-    @Test func `present pub date renders`() {
+    @Test func presentPubDateRenders() {
         let rendered = EpisodeFormatting.formatPubDate(0)
         #expect(rendered != nil)
         #expect(rendered?.isEmpty == false)
@@ -47,37 +49,37 @@ struct EpisodeFormattingTests {
 
     // MARK: Download progress
 
-    @Test func `nil received has no progress`() {
+    @Test func nilReceivedHasNoProgress() {
         #expect(EpisodeFormatting.downloadProgress(received: nil, total: 100) == nil)
     }
 
-    @Test func `known total gives fraction and combined label`() {
+    @Test func knownTotalGivesFractionAndCombinedLabel() {
         let progress = EpisodeFormatting.downloadProgress(received: 50, total: 100)
         #expect(progress?.fraction == 0.5)
         #expect(progress?.label == "\(bytes(50)) / \(bytes(100))")
     }
 
-    @Test func `unknown total has no fraction and received only label`() {
+    @Test func unknownTotalHasNoFractionAndReceivedOnlyLabel() {
         let progress = EpisodeFormatting.downloadProgress(received: 1234, total: nil)
         #expect(progress?.fraction == nil)
         #expect(progress?.label == bytes(1234))
     }
 
-    @Test func `zero total is treated as unknown`() {
+    @Test func zeroTotalIsTreatedAsUnknown() {
         // A reported total of 0 carries no information, so it behaves like `nil`.
         let progress = EpisodeFormatting.downloadProgress(received: 1234, total: 0)
         #expect(progress?.fraction == nil)
         #expect(progress?.label == bytes(1234))
     }
 
-    @Test func `received exceeding total clamps fraction to one`() {
+    @Test func receivedExceedingTotalClampsFractionToOne() {
         // A late byte count past the advertised size shouldn't push the bar past full.
         let progress = EpisodeFormatting.downloadProgress(received: 150, total: 100)
         #expect(progress?.fraction == 1.0)
         #expect(progress?.label == "\(bytes(150)) / \(bytes(100))")
     }
 
-    @Test func `huge byte counts do not overflow`() {
+    @Test func hugeByteCountsDoNotOverflow() {
         // Int64(clamping:) keeps the ByteCountFormatter input in range, and the
         // fraction still resolves to a sane clamped value.
         let progress = EpisodeFormatting.downloadProgress(received: .max, total: .max)

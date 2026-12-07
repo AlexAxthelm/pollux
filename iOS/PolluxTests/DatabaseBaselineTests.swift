@@ -1,8 +1,9 @@
 import App
 import Foundation
 import GRDB
-@testable import Pollux
 import Testing
+
+@testable import Pollux
 
 private func freshPath() -> String {
     FileManager.default.temporaryDirectory
@@ -19,7 +20,7 @@ private func columns(of table: String, at path: String) throws -> Set<String> {
 
 @Suite("Database baseline")
 struct DatabaseBaselineTests {
-    @Test func `the baseline has the refresh columns`() throws {
+    @Test func theBaselineHasTheRefreshColumns() throws {
         let path = freshPath()
         _ = try DatabaseManager(path: path)
 
@@ -29,7 +30,7 @@ struct DatabaseBaselineTests {
     }
 
     #if DEBUG
-        @Test func `a database from an older baseline is recreated not left broken`() async throws {
+        @Test func aDatabaseFromAnOlderBaselineIsRecreatedNotLeftBroken() async throws {
             // Until the first release the schema is edited in place under the same
             // identifier. A simulator database created by an earlier baseline must come up
             // on the current one in debug builds instead of failing on a missing column
