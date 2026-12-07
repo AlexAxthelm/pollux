@@ -41,31 +41,39 @@ extension DatabaseManager {
     }
 
     /// Every saved playlist, in the order they were first saved. A source of a kind this
-    /// build doesn't know (written by a newer one) is left in place and not returned.
+    /// build doesn't know (written by a newer one) is left in place, and its kind is returned
+    /// in `unreadSources`, so the core can refuse the playlist whole instead of playing or
+    /// saving it without that source (ADR-0055).
     func loadAllPlaylists() throws -> StorageResult {
         let playlists = try db.read { db -> [StoredPlaylist] in
             let heads = try Row.fetchAll(db, sql: "SELECT id, name FROM playlists ORDER BY rowid")
             return try heads.map { head in
                 let id: String = head["id"]
-                let sources = try Row.fetchAll(
+                let sourceRows = try Row.fetchAll(
                     db,
                     sql: """
                     SELECT id, kind, source_id FROM playlist_sources
                     WHERE playlist_id = ? ORDER BY position
                     """,
                     arguments: [id],
-                ).compactMap { row -> PlaylistSourceEntry? in
-                    guard let source = Self.playlistSource(kind: row["kind"], id: row["source_id"]) else {
-                        return nil
+                )
+                var sources: [PlaylistSourceEntry] = []
+                var unreadSources: [String] = []
+                for row in sourceRows {
+                    if let source = Self.playlistSource(kind: row["kind"], id: row["source_id"]) {
+                        sources.append(PlaylistSourceEntry(id: row["id"], source: source))
+                    } else {
+                        unreadSources.append(row["kind"])
                     }
-                    return PlaylistSourceEntry(id: row["id"], source: source)
                 }
                 let rules = try String.fetchAll(
                     db,
                     sql: "SELECT json FROM playlist_rules WHERE playlist_id = ? ORDER BY position",
                     arguments: [id],
                 )
-                return StoredPlaylist(id: id, name: head["name"], sources: sources, rules: rules)
+                return StoredPlaylist(
+                    id: id, name: head["name"], sources: sources, rules: rules, unreadSources: unreadSources,
+                )
             }
         }
         return .playlists(playlists)

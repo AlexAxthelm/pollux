@@ -129,7 +129,7 @@ struct PlayContextTests {
         let db = try makeManager()
         try await seed(db, episodeId: "ep-1")
         try await db.execute(
-            .savePlaylist(StoredPlaylist(id: "p1", name: "Mix", sources: [], rules: [])),
+            .savePlaylist(StoredPlaylist(id: "p1", name: "Mix", sources: [], rules: [], unreadSources: [])),
         )
         try await db.execute(
             .savePlayContext(episodeId: "ep-1", source: .playlist(id: "p1"), routeJson: "[]"),

@@ -1,6 +1,6 @@
 ---
 type: decision
-status: draft
+status: accepted
 feature:
   - "[[playlists]]"
   - "[[playlists-editor]]"
@@ -9,9 +9,9 @@ related:
   - "[[ADR-0040 The database schema is a single baseline until the first release]]"
   - "[[ADR-0047 A playlist's rules are one ordered stack of operations on the list]]"
 ---
-# A playlist with parts this build does not understand is not edited until it is read in full
+# A playlist with parts this build does not understand is not loaded
 
-*Draft: open for discussion. The title is the leading option, not a settled decision.*
+*Accepted, in the simple form: refuse anything not understood, and say why.*
 
 ## Context
 
@@ -33,10 +33,19 @@ Resolution is the shared question: a playlist missing a rule it cannot read woul
 
 ## Decision
 
-Not yet decided. The leading option is 3 for editing, with 4 for a playlist whose unknown parts change what it would play, but this needs a look at what the editor can show.
+**A playlist with any part this build does not understand is not loaded.** That covers a rule that does not read and a source of an unknown kind alike. The playlist is listed in the library with a line that says what is wrong ("Can't be loaded: it has a rule this version of Pollux doesn't know. A newer version may open it." or the same for a source), and it is neither played nor edited. Nothing is guessed, and nothing is dropped: the stored rows are left as they are, so a build that does understand them can read the playlist again.
+
+This is option 4, applied to everything. Options 2 and 3 stay possible later; they need a core type for an unknown part and a place for it in the editor, and are worth it only once a second version of the data really arrives (sync or import).
+
+### As built
+
+- **Rules:** `Playlist::from_stored` fails for a rule whose JSON does not read (`Unreadable::Rule`).
+- **Sources:** the shell leaves a source row of an unknown kind in place and reports its kind with the playlist (`StoredPlaylist.unread_sources`); `from_stored` fails when there are any (`Unreadable::Source`).
+- The core lists such a playlist as `readable: false` with `unreadable_reason` (`UnreadablePlaylist`), and the row shows the reason in full. It is not in the model as a playlist, so nothing resolves, plays or saves it.
 
 ## Consequences
 
-- Until this is decided, the first build loses unknown sources on the next save of a playlist and fails to load a playlist with an unknown rule. Neither is reachable before there is a second build writing the data.
+- Until a second build writes data, none of this is reachable. It matters after the first release, or sooner with a downgrade or a restore from backup.
+- A playlist the user relies on can stop loading after a downgrade. That is the cost of never playing something other than what they built, and the line says what to do (update).
 - Source entries have ids of their own ([[ADR-0054 Queued playback adds a queue step at the head of its route]] and ADR-0044 name them in routes), so an opaque source variant in option 2 would carry one too.
 - Revisit when sync or import of playlists is built ([[import-export-playlists]]), the first place a second version of the data can arrive, and before the first release.

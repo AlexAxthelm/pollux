@@ -31,7 +31,7 @@ struct PlaylistRow: View {
 
     @ViewBuilder private var detailLine: some View {
         if !playlist.readable {
-            warningLine(PlaylistFormatting.unreadableLine)
+            warningLine(PlaylistFormatting.unreadableLine(playlist), lines: nil)
         } else if playlist.statsFailed {
             warningLine(PlaylistFormatting.failedLine)
         } else if let stats = playlist.stats {
@@ -48,10 +48,12 @@ struct PlaylistRow: View {
         }
     }
 
-    private func warningLine(_ text: String) -> some View {
+    /// A one-line warning, or with `lines: nil` as many as it needs (an unreadable playlist's
+    /// reason is a sentence the listener should read whole).
+    private func warningLine(_ text: String, lines: Int? = 1) -> some View {
         Label(text, systemImage: "exclamationmark.triangle.fill")
             .font(.caption)
             .foregroundStyle(themeColors.warning)
-            .lineLimit(1)
+            .lineLimit(lines)
     }
 }

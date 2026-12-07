@@ -218,6 +218,32 @@ pub struct StoredPlaylist {
     pub name: String,
     pub sources: Vec<PlaylistSourceEntry>,
     pub rules: Vec<String>,
+    /// The kinds of any sources the shell found stored but did not know (written by a newer
+    /// build). Empty for a playlist this build wrote. A playlist with any of these is not
+    /// loaded as a playlist ([[ADR-0055]]): reading it and saving it again would drop them.
+    pub unread_sources: Vec<String>,
+}
+
+/// What a stored playlist holds that this build does not understand.
+#[derive(Debug)]
+pub enum Unreadable {
+    /// A rule whose JSON does not read.
+    Rule(serde_json::Error),
+    /// A source of a kind this build does not know.
+    Source(String),
+}
+
+impl Unreadable {
+    /// What to tell the listener, in words: the problem, and that a newer version may help.
+    pub fn message(&self) -> String {
+        let part = match self {
+            Unreadable::Rule(_) => "a rule",
+            Unreadable::Source(_) => "a source",
+        };
+        format!(
+            "Can't be loaded: it has {part} this version of Pollux doesn't know. A newer version may open it."
+        )
+    }
 }
 
 /// Why a playlist could not be turned into its stored form.
@@ -263,12 +289,18 @@ impl Playlist {
                 .map(serde_json::to_string)
                 .collect::<Result<_, _>>()
                 .map_err(PlaylistError::Rule)?,
+            unread_sources: Vec::new(),
         })
     }
 
-    /// Fails if a rule's JSON is not one this build understands (for example one written
-    /// by a newer build); the caller decides what to do with such a playlist.
-    pub fn from_stored(stored: &StoredPlaylist) -> Result<Playlist, serde_json::Error> {
+    /// Fails if any part is one this build does not understand (a rule's JSON that does not
+    /// read, or a source of an unknown kind, for example written by a newer build): nothing
+    /// is guessed or dropped, so saving it again cannot lose anything (ADR-0055). The caller
+    /// lists such a playlist as unreadable.
+    pub fn from_stored(stored: &StoredPlaylist) -> Result<Playlist, Unreadable> {
+        if let Some(kind) = stored.unread_sources.first() {
+            return Err(Unreadable::Source(kind.clone()));
+        }
         Ok(Playlist {
             id: stored.id.clone(),
             name: stored.name.clone(),
@@ -277,7 +309,8 @@ impl Playlist {
                 .rules
                 .iter()
                 .map(|json| serde_json::from_str(json))
-                .collect::<Result<_, _>>()?,
+                .collect::<Result<_, _>>()
+                .map_err(Unreadable::Rule)?,
         })
     }
 }

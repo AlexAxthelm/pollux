@@ -427,6 +427,7 @@ fn a_playlist_this_build_cannot_read_is_not_started() {
     model.unreadable_playlists.push(UnreadablePlaylist {
         id: "future".into(),
         name: "From the future".into(),
+        reason: "Can't be loaded.".into(),
     });
     let effects = send(
         &mut model,

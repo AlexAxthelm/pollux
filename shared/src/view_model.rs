@@ -340,8 +340,10 @@ pub struct PlaylistSummary {
     pub stats_failed: bool,
     /// False for a playlist this build could not read (written by a newer build). It is
     /// listed so it is not silently missing, and the shell should not offer to play or edit
-    /// it (ADR-0055, draft).
+    /// it (ADR-0055).
     pub readable: bool,
+    /// For an unreadable playlist, what is wrong, in words for the listener (the row shows it).
+    pub unreadable_reason: Option<String>,
 }
 
 #[derive(Facet, Serialize, Deserialize, Clone)]

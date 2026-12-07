@@ -22,13 +22,21 @@ private func playlist(
     sources: [PlaylistSource] = [],
     rules: [String] = [],
 ) -> StoredPlaylist {
-    StoredPlaylist(id: id, name: name, sources: entries(id, sources), rules: rules)
+    StoredPlaylist(
+        id: id, name: name, sources: entries(id, sources), rules: rules, unreadSources: [],
+    )
 }
 
 /// "p" after its first source was removed: the remaining entry keeps the id it was saved with.
 private let pWithOnlyAllShows = StoredPlaylist(
     id: "p", name: "Mix", sources: [PlaylistSourceEntry(id: "p-1", source: .allShows)], rules: [],
+    unreadSources: [],
 )
+
+/// "Mix" with exactly these source entries and no rules.
+private func mix(_ sources: [PlaylistSourceEntry]) -> StoredPlaylist {
+    StoredPlaylist(id: "p", name: "Mix", sources: sources, rules: [], unreadSources: [])
+}
 
 private func loaded(_ db: DatabaseManager) async throws -> [StoredPlaylist] {
     guard case let .playlists(all) = try await db.execute(.loadAllPlaylists) else {
@@ -96,13 +104,16 @@ struct PlaylistStorageTests {
         #expect(try await loaded(db) == [pWithOnlyAllShows])
     }
 
-    @Test func `a source of an unknown kind is kept but not returned`() async throws {
+    @Test func `a source of an unknown kind is kept, and its kind is reported with the playlist`() async throws {
         let db = try makeManager()
         try await db.execute(.savePlaylist(playlist("p", sources: [.allShows])))
         try await db.db.write { db in
             try db.execute(sql: "INSERT INTO playlist_sources VALUES ('p-future', 'p', 5, 'tag', 'x')")
         }
-        #expect(try await loaded(db) == [playlist("p", sources: [.allShows])])
+        let all = try await loaded(db)
+        #expect(all.count == 1)
+        #expect(all[0].sources == playlist("p", sources: [.allShows]).sources)
+        #expect(all[0].unreadSources == ["tag"])
         let count = try await db.db.read { db in
             try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM playlist_sources") ?? 0
         }
@@ -113,19 +124,19 @@ struct PlaylistStorageTests {
         let db = try makeManager()
         let first = PlaylistSourceEntry(id: "e1", source: .allShows)
         let second = PlaylistSourceEntry(id: "e2", source: .subscription(id: "a"))
-        try await db.execute(.savePlaylist(StoredPlaylist(id: "p", name: "Mix", sources: [first, second], rules: [])))
+        try await db.execute(.savePlaylist(mix([first, second])))
         // Reordered: the same entries, swapped.
-        try await db.execute(.savePlaylist(StoredPlaylist(id: "p", name: "Mix", sources: [second, first], rules: [])))
+        try await db.execute(.savePlaylist(mix([second, first])))
         #expect(try await loaded(db).first?.sources.map(\.id) == ["e2", "e1"])
     }
 
     @Test func `removing a source and adding it again is a new entry`() async throws {
         let db = try makeManager()
         let original = PlaylistSourceEntry(id: "e1", source: .allShows)
-        try await db.execute(.savePlaylist(StoredPlaylist(id: "p", name: "Mix", sources: [original], rules: [])))
-        try await db.execute(.savePlaylist(StoredPlaylist(id: "p", name: "Mix", sources: [], rules: [])))
+        try await db.execute(.savePlaylist(mix([original])))
+        try await db.execute(.savePlaylist(mix([])))
         let again = PlaylistSourceEntry(id: "e2", source: .allShows)
-        try await db.execute(.savePlaylist(StoredPlaylist(id: "p", name: "Mix", sources: [again], rules: [])))
+        try await db.execute(.savePlaylist(mix([again])))
         #expect(try await loaded(db).first?.sources.map(\.id) == ["e2"])
     }
 
@@ -133,13 +144,15 @@ struct PlaylistStorageTests {
         // A route names the playlist and the entry, so a duplicated playlist can keep ids.
         let db = try makeManager()
         let entry = PlaylistSourceEntry(id: "e1", source: .allShows)
-        try await db.execute(.savePlaylist(StoredPlaylist(id: "p", name: "Mix", sources: [entry], rules: [])))
-        try await db.execute(.savePlaylist(StoredPlaylist(id: "copy", name: "Mix copy", sources: [entry], rules: [])))
+        try await db.execute(.savePlaylist(mix([entry])))
+        let copy = StoredPlaylist(id: "copy", name: "Mix copy", sources: [entry], rules: [], unreadSources: [])
+        try await db.execute(.savePlaylist(copy))
         #expect(try await loaded(db).map { $0.sources.map(\.id) } == [["e1"], ["e1"]])
     }
 
     @Test func `saving a playlist deletes a source of a kind this build does not know`() async throws {
-        // Pins today's behaviour so that ADR-0055's decision shows up here when it lands.
+        // Storage replaces every source on a save. The core never saves a playlist that came
+        // back with `unreadSources` (ADR-0055), so this does not happen in the app.
         let db = try makeManager()
         try await db.execute(.savePlaylist(playlist("p", sources: [.allShows])))
         try await db.db.write { db in

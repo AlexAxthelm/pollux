@@ -26,11 +26,13 @@ type Cmd = Command<Effect, Event>;
 
 /// A saved playlist this build could not read (for example one with a rule written by a
 /// newer build). Kept by name so it still shows, and is not played or edited; what to do
-/// about it for good is open in ADR-0055.
+/// about it for good is ADR-0055.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnreadablePlaylist {
     pub id: String,
     pub name: String,
+    /// What is wrong, in words for the listener.
+    pub reason: String,
 }
 
 /// Why a request to play a playlist did not start anything.
@@ -84,9 +86,10 @@ pub(crate) fn on_loaded(model: &mut Model, result: StorageResult) -> Cmd {
             for row in &stored {
                 match Playlist::from_stored(row) {
                     Ok(playlist) => model.playlists.push(playlist),
-                    Err(_) => model.unreadable_playlists.push(UnreadablePlaylist {
+                    Err(why) => model.unreadable_playlists.push(UnreadablePlaylist {
                         id: row.id.clone(),
                         name: row.name.clone(),
+                        reason: why.message(),
                     }),
                 }
             }
@@ -132,6 +135,7 @@ pub(crate) fn summaries(model: &Model) -> Vec<PlaylistSummary> {
             stats,
             stats_failed,
             readable: true,
+            unreadable_reason: None,
         }
     });
     let unreadable = model.unreadable_playlists.iter().map(|p| PlaylistSummary {
@@ -141,6 +145,7 @@ pub(crate) fn summaries(model: &Model) -> Vec<PlaylistSummary> {
         stats: None,
         stats_failed: false,
         readable: false,
+        unreadable_reason: Some(p.reason.clone()),
     });
     let mut all: Vec<PlaylistSummary> = readable.chain(unreadable).collect();
     all.sort_by_cached_key(|p| p.name.to_lowercase());
@@ -316,6 +321,7 @@ mod tests {
             name: name.to_string(),
             sources: vec![PlaylistSourceEntry::new(PlaylistSource::AllShows)],
             rules,
+            unread_sources: vec![],
         }
     }
 
@@ -390,6 +396,55 @@ mod tests {
                 ("From the future".to_string(), false),
                 ("Morning".to_string(), true)
             ]
+        );
+    }
+
+    #[test]
+    fn a_playlist_with_a_source_this_build_cannot_read_is_unreadable_and_says_so() {
+        let mut model = Model::default();
+        let mut future = stored("b", "From the future", vec![]);
+        future.unread_sources = vec!["tag".to_string()];
+        let rows = vec![stored("a", "Morning", vec![]), future];
+        let _ = Pollux.update(
+            Event::PlaylistsLoaded(Box::new(StorageResult::Playlists(rows))),
+            &mut model,
+        );
+        // Not in the model as a playlist: it would play without the source, and saving it
+        // would drop the source for good (ADR-0055).
+        assert_eq!(model.playlists.len(), 1);
+        let listed = Pollux.view(&model).library.playlists;
+        let theirs = listed
+            .iter()
+            .find(|p| p.name == "From the future")
+            .expect("listed");
+        assert!(!theirs.readable);
+        let reason = theirs.unreadable_reason.as_deref().expect("a reason");
+        assert!(reason.contains("a source"), "{reason}");
+        let mine = listed.iter().find(|p| p.name == "Morning").expect("listed");
+        assert!(mine.readable && mine.unreadable_reason.is_none());
+    }
+
+    #[test]
+    fn an_unreadable_rule_says_it_is_a_rule() {
+        let mut model = Model::default();
+        let rows = vec![stored(
+            "b",
+            "From the future",
+            vec![r#"{"ByMood":{}}"#.to_string()],
+        )];
+        let _ = Pollux.update(
+            Event::PlaylistsLoaded(Box::new(StorageResult::Playlists(rows))),
+            &mut model,
+        );
+        let listed = Pollux.view(&model).library.playlists;
+        let reason = listed
+            .iter()
+            .find(|p| p.name == "From the future")
+            .and_then(|p| p.unreadable_reason.clone())
+            .expect("a reason");
+        assert!(
+            reason.contains("a rule") && reason.contains("newer version"),
+            "{reason}"
         );
     }
 

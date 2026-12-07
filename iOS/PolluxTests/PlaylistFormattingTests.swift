@@ -9,10 +9,11 @@ private func stats(
 }
 
 private func summary(
-    stats: PlaylistStats? = nil, failed: Bool = false, readable: Bool = true,
+    stats: PlaylistStats? = nil, failed: Bool = false, readable: Bool = true, reason: String? = nil,
 ) -> PlaylistSummary {
     PlaylistSummary(
         id: "p", name: "Mix", system: false, stats: stats, statsFailed: failed, readable: readable,
+        unreadableReason: reason,
     )
 }
 
@@ -67,8 +68,13 @@ struct PlaylistFormattingTests {
                 == "Couldn't count the episodes",
         )
         #expect(
-            PlaylistFormatting.accessibilityValue(for: summary(readable: false))
-                == "Needs a newer version of Pollux",
+            PlaylistFormatting.accessibilityValue(
+                for: summary(readable: false, reason: "Can't be loaded: it has a rule this version doesn't know."),
+            ) == "Can't be loaded: it has a rule this version doesn't know.",
+        )
+        // With no reason from the core there is still a plain line.
+        #expect(
+            PlaylistFormatting.accessibilityValue(for: summary(readable: false)) == "Can't be loaded",
         )
     }
 

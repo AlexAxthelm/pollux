@@ -73,13 +73,15 @@ enum PlaylistFormatting {
     /// The line for a row whose numbers could not be worked out.
     static let failedLine = "Couldn't count the episodes"
 
-    /// The line for a playlist this version of the app cannot read.
-    static let unreadableLine = "Needs a newer version of Pollux"
+    /// The line for a playlist this version of the app cannot read: the core says what is wrong.
+    static func unreadableLine(_ playlist: PlaylistSummary) -> String {
+        playlist.unreadableReason ?? "Can't be loaded"
+    }
 
     /// What VoiceOver reads for a row: the name, then its numbers or why it has none.
     static func accessibilityValue(for playlist: PlaylistSummary) -> String {
         if !playlist.readable {
-            return unreadableLine
+            return unreadableLine(playlist)
         }
         if playlist.statsFailed {
             return failedLine

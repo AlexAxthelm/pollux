@@ -257,6 +257,7 @@ fn nothing_is_read_until_the_playlists_have_loaded() {
         name: "Mine".into(),
         sources: vec![show("a")],
         rules: vec![],
+        unread_sources: vec![],
     };
     let effects = send(
         &mut model,
@@ -391,6 +392,7 @@ fn an_unreadable_playlist_has_no_numbers_and_is_not_marked_failed() {
         .push(crate::playlists::UnreadablePlaylist {
             id: "future".into(),
             name: "From the future".into(),
+            reason: "Can't be loaded.".into(),
         });
     send(&mut model, Event::LibraryShown);
     answer(&mut model, rows_for_two_shows());
