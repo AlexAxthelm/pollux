@@ -89,7 +89,7 @@ The core listening experience.
 
 *Status: the engine, player, mini-player and cold-start restore are built
 (built before playlists, so subscription-as-playlist only; playlist and show episodes now advance; see
-[[ADR-0006 No auto-advance until playlists exist]]). See [[player]], [[mini-player]] and
+[[ADR-0059 A show moves on through its implicit playlist, played episodes included]]). See [[player]], [[mini-player]] and
 the ADRs in `docs/decisions/` (ADR-0001 to ADR-0013).*
 
 Milestone: can find an episode, play it, control it from lock screen, resume

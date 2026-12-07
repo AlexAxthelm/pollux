@@ -120,16 +120,15 @@ value wins, walking up from the episode:
 
 ## As built
 
-The global and subscription levels are built, in the core and in the app. The core has one
+The global, subscription and playlist levels are built, in the core and in the app. The core has one
 settings type shared by every level, where an unset value is `None`, and one resolver that takes
-the levels that apply, most local first, and returns every setting with a concrete value. The
-player calls it with the episode's own subscription's settings, then the global ones, so a
-subscription that sets a skip or rewind beats the global value and one that leaves it unset
-follows it. Adding a level (a playlist on the route) is adding a layer, not changing the
-resolver. Resolution is not cached: it runs where a value is needed (a skip, a resume, starting
-an episode) and when the player view and the settings pages are built, which is on every render,
-position ticks included. It is a few comparisons, so that is fine; if it ever isn't, the resolved
-values can be cached on the active playback. This is how it works today, with the two levels that are built. Once playlists exist, the route and the resolved values are taken when an episode starts and kept with the play context, and the player uses that copy, which re-resolves along the same route when a setting at a level on it is edited ([[ADR-0044 An episode's settings come from the context it is played from]]).
+the levels that apply, most local first, and returns every setting with a concrete value. Adding a
+level is adding a layer, not changing the resolver. When an episode starts, the route and the
+resolved values are taken and kept on the active playback, and the player uses that copy; it is
+resolved again along the same route when a setting at a level on it is edited
+([[ADR-0044 An episode's settings come from the context it is played from]]). The settings pages
+resolve what they show when they are built. How the levels combine along a route is under
+"Settings along the route" below.
 
 Each settings page shows, for each setting, the value in effect, what a reset would give, and
 whether it is set:
