@@ -12,7 +12,7 @@ use crate::defaults::{
     FAILURE_BACKOFF_SECS, MAX_RETRY_AFTER_SECS, RATE_LIMIT_BACKOFF_SECS, REFRESH_INTERVAL_HOURS,
 };
 use crate::domain::{
-    DownloadStatus, Episode, EpisodeSortOrder, PlaylistRule, PlaylistSource, RuleKind,
+    DownloadStatus, Episode, EpisodeSortOrder, OrderKey, PlaylistRule, PlaylistSource, RuleKind,
     SourcePicker, Subscription,
 };
 use crate::effect::Effect;
@@ -1017,20 +1017,18 @@ fn episode_summary(e: &Episode) -> EpisodeSummary {
 
 /// Sorts episodes in place for display. For both date orders, episodes with no
 /// `pub_date` sort last so undated items never crowd out the meaningful ordering.
+///
+/// The comparison is `EpisodeSortOrder::compare`, the one playback moves down a show by, so what
+/// is listed is what plays, ties included.
 fn sort_episodes(episodes: &mut [EpisodeSummary], order: EpisodeSortOrder) {
-    match order {
-        EpisodeSortOrder::PubDateDesc => {
-            // Missing dates last, then newest first. `Reverse` gives the descending
-            // order without negating (which would overflow at i64::MIN).
-            episodes.sort_by_key(|e| (e.pub_date.is_none(), std::cmp::Reverse(e.pub_date)));
-        }
-        EpisodeSortOrder::PubDateAsc => {
-            episodes.sort_by_key(|e| (e.pub_date.is_none(), e.pub_date));
-        }
-        EpisodeSortOrder::TitleAsc => {
-            episodes.sort_by_cached_key(|e| e.title.to_lowercase());
+    fn key(e: &EpisodeSummary) -> OrderKey<'_> {
+        OrderKey {
+            pub_date: e.pub_date,
+            title: &e.title,
+            id: &e.id,
         }
     }
+    episodes.sort_by(|a, b| order.compare(key(a), key(b)));
 }
 
 /// Queues an episode's download (and starts it if nothing is in flight). Only a

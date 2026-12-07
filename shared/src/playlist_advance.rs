@@ -32,14 +32,10 @@
 //!
 //! Not built: the queue that plays before the playlist resumes (ADR-0046).
 
-use std::cmp::Reverse;
-
 use crux_core::{render::render, Command};
 
 use crate::capabilities::storage::{StorageOperation, StorageResult};
-use crate::domain::{
-    EpisodeSortOrder, EpisodeSource, PlaybackRoute, PlaybackStatus, ResolverEpisode,
-};
+use crate::domain::{EpisodeSource, OrderKey, PlaybackRoute, PlaybackStatus, ResolverEpisode};
 use crate::effect::Effect;
 use crate::model::Model;
 use crate::player;
@@ -246,25 +242,21 @@ fn show_successor(
         .iter()
         .filter(|e| e.subscription_id == show_id)
         .collect();
-    // Dates and titles tie, so the id decides: the same list every time it is read.
-    match order {
-        EpisodeSortOrder::PubDateDesc => list.sort_by(|a, b| {
-            (a.pub_date.is_none(), Reverse(a.pub_date), &a.id).cmp(&(
-                b.pub_date.is_none(),
-                Reverse(b.pub_date),
-                &b.id,
-            ))
-        }),
-        EpisodeSortOrder::PubDateAsc => list.sort_by(|a, b| {
-            (a.pub_date.is_none(), a.pub_date, &a.id).cmp(&(
-                b.pub_date.is_none(),
-                b.pub_date,
-                &b.id,
-            ))
-        }),
-        EpisodeSortOrder::TitleAsc => list
-            .sort_by(|a, b| (a.title.to_lowercase(), &a.id).cmp(&(b.title.to_lowercase(), &b.id))),
-    }
+    // The same ordering the show's page uses, ties included.
+    list.sort_by(|a, b| {
+        order.compare(
+            OrderKey {
+                pub_date: a.pub_date,
+                title: &a.title,
+                id: &a.id,
+            },
+            OrderKey {
+                pub_date: b.pub_date,
+                title: &b.title,
+                id: &b.id,
+            },
+        )
+    });
     let next_episode = settings::resolve(
         model
             .subscription_settings

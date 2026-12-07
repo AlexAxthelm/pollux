@@ -32,6 +32,39 @@ pub enum EpisodeSortOrder {
     TitleAsc,
 }
 
+/// What an episode order looks at. A page's row and a resolver row both fill this in, so the
+/// list on screen and the list playback moves down are one ordering (ADR-0028).
+#[derive(Clone, Copy, Debug)]
+pub struct OrderKey<'a> {
+    pub pub_date: Option<i64>,
+    pub title: &'a str,
+    pub id: &'a str,
+}
+
+impl EpisodeSortOrder {
+    /// How two episodes compare in this order. Undated episodes sort last in both date orders.
+    /// Episodes that tie on what the order looks at (the same date, or the same title ignoring
+    /// case) are put in the order of their ids, so the result never depends on the order the
+    /// episodes arrived in.
+    pub fn compare(self, a: OrderKey<'_>, b: OrderKey<'_>) -> std::cmp::Ordering {
+        use std::cmp::Reverse;
+        match self {
+            // `Reverse` gives the descending order without negating (which would overflow
+            // at i64::MIN).
+            EpisodeSortOrder::PubDateDesc => (a.pub_date.is_none(), Reverse(a.pub_date), a.id)
+                .cmp(&(b.pub_date.is_none(), Reverse(b.pub_date), b.id)),
+            EpisodeSortOrder::PubDateAsc => (a.pub_date.is_none(), a.pub_date, a.id).cmp(&(
+                b.pub_date.is_none(),
+                b.pub_date,
+                b.id,
+            )),
+            EpisodeSortOrder::TitleAsc => {
+                (a.title.to_lowercase(), a.id).cmp(&(b.title.to_lowercase(), b.id))
+            }
+        }
+    }
+}
+
 #[derive(Facet, Serialize, Deserialize, Clone, Debug)]
 pub struct Episode {
     pub id: String,

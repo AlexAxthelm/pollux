@@ -1865,3 +1865,84 @@ fn a_failed_read_of_a_show_waits_and_play_tries_again() {
         Some("a2".to_string())
     );
 }
+
+/// An episode for the ordering test: id, title, date.
+fn dated(id: &str, title: &str, date: Option<i64>) -> Episode {
+    Episode {
+        title: title.to_string(),
+        pub_date: date,
+        ..full(id, "a")
+    }
+}
+
+fn resolver_row(e: &Episode) -> ResolverEpisode {
+    ResolverEpisode {
+        id: e.id.clone(),
+        subscription_id: e.subscription_id.clone(),
+        title: e.title.clone(),
+        pub_date: e.pub_date,
+        duration_secs: None,
+        playback_status: PlaybackStatus::Unplayed,
+        playback_position_secs: None,
+        download_status: DownloadStatus::NotDownloaded,
+    }
+}
+
+#[test]
+fn what_plays_after_an_episode_is_the_row_below_it_on_the_page_for_every_order() {
+    // Ties on date, on title (ignoring case) and on a missing date, in an arbitrary storage
+    // order: the page and playback must put them in the same order (ADR-0028, 06-03).
+    let episodes = vec![
+        dated("e", "Same", Some(50)),
+        dated("b", "same", Some(50)),
+        dated("d", "Other", None),
+        dated("a", "SAME", Some(50)),
+        dated("c", "Third", None),
+        dated("f", "Alpha", Some(10)),
+    ];
+    let make = |order: EpisodeSortOrder| {
+        let mut model = Model {
+            subscriptions: vec![sub("a", "Alpha")],
+            episodes: episodes.clone(),
+            selected_subscription: Some(sub("a", "Alpha")),
+            ..Model::default()
+        };
+        model.subscription_settings.insert(
+            "a".into(),
+            Settings {
+                episode_order: Some(order),
+                ..Settings::default()
+            },
+        );
+        model
+    };
+    for order in [
+        EpisodeSortOrder::PubDateDesc,
+        EpisodeSortOrder::PubDateAsc,
+        EpisodeSortOrder::TitleAsc,
+    ] {
+        let shown: Vec<String> = Pollux
+            .view(&make(order))
+            .subscription_detail
+            .episodes
+            .iter()
+            .map(|e| e.id.clone())
+            .collect();
+        assert_eq!(shown.len(), episodes.len());
+        for pair in shown.windows(2) {
+            let mut model = make(order);
+            send(&mut model, Event::PlayEpisode(pair[0].clone()));
+            ended(&mut model);
+            // Read back in the opposite order: the answer's order must not matter.
+            let rows: Vec<ResolverEpisode> = episodes.iter().rev().map(resolver_row).collect();
+            let next = requests_episode(&read(&mut model, rows));
+            assert_eq!(
+                next.as_deref(),
+                Some(pair[1].as_str()),
+                "{order:?}: after {} the page shows {} (page: {shown:?})",
+                pair[0],
+                pair[1]
+            );
+        }
+    }
+}
