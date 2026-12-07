@@ -161,6 +161,10 @@ pub struct PlaylistEditorView {
     /// Something has been undone and can be done again (`RedoPlaylistEdit`); the shell shows Redo
     /// only while this is set.
     pub can_redo: bool,
+    /// False while the editor's settings cannot be edited because the playlist's saved settings
+    /// have not been read (the read failed, or is still out): the Settings section is shown
+    /// locked, with a note, and unlocks when they arrive.
+    pub settings_known: bool,
 }
 
 /// The question asked before a source makes a loop (ADR-0048).

@@ -39,6 +39,14 @@ pub struct History {
 }
 
 impl History {
+    /// Puts `settings` into every step. Used when the settings the editor opened with turn out to
+    /// have been a guess and are replaced (`on_settings_loaded`): nothing could have edited them.
+    pub(super) fn replace_settings(&mut self, settings: &Settings) {
+        for step in self.undo.iter_mut().chain(self.redo.iter_mut()) {
+            step.settings = settings.clone();
+        }
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }

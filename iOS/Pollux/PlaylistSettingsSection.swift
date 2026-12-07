@@ -38,6 +38,11 @@ struct PlaylistSettingsSection: View {
     var body: some View {
         Section {
             DisclosureGroup(isExpanded: $expanded) {
+                if !editor.settingsKnown {
+                    Text("Your saved settings haven't loaded yet, so these can't be changed. They unlock when they do.")
+                        .font(.caption)
+                        .foregroundStyle(themeColors.secondaryText)
+                }
                 PlaybackSettingsRows(
                     settings: editor.settings,
                     unsetLabel: "Follows each source",
@@ -64,7 +69,13 @@ struct PlaylistSettingsSection: View {
             }
             .foregroundStyle(themeColors.text)
         }
-        .disabled(editor.saving)
+        .disabled(editor.saving || !editor.settingsKnown)
+        // The saved settings arriving can bring a customised advanced value, which is never hidden.
+        .onChange(of: editor.settingsKnown) { _, known in
+            if known, PlaylistFormatting.startsWithAdvanced(editor.settings) {
+                showAdvanced = true
+            }
+        }
         .listRowBackground(themeColors.secondaryBackground)
     }
 }

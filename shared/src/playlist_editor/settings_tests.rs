@@ -436,3 +436,116 @@ fn a_playlist_has_no_episode_order_and_ignores_the_global_preferences() {
     // Nothing changed, so the draft is not even saved as changed and no settings are written.
     assert!(setting_writes(&saved_ok(&mut model)).is_empty());
 }
+
+// --- Settings that are read after the editor has opened (06-04) ---
+
+/// A model whose launch read of the settings failed, with P's editor open.
+fn editor_opened_before_the_settings_were_read() -> Model {
+    let mut model = with_saved_playlist();
+    model.settings_loaded = false;
+    send(&mut model, Event::DiscardPlaylistDraft);
+    send(
+        &mut model,
+        Event::EditPlaylist {
+            playlist_id: "p".into(),
+        },
+    );
+    model
+}
+
+/// What the retry of the read brings: P's skip forward set to 60 seconds.
+fn recovered() -> Event {
+    Event::SettingsLoaded(Box::new(StorageResult::AllSettings(vec![
+        crate::settings::SavedSettings {
+            scope: SettingsScope::Playlist("p".into()),
+            json: r#"{"skip_forward_secs":60}"#.to_string(),
+        },
+    ])))
+}
+
+#[test]
+fn an_editor_opened_before_the_settings_were_read_cannot_edit_them_yet() {
+    let mut model = editor_opened_before_the_settings_were_read();
+    assert!(!view(&model).settings_known);
+    send(
+        &mut model,
+        Event::SetPlaylistDraftSetting(SettingChange::SkipForwardSecs(Some(45))),
+    );
+    assert!(!view(&model).dirty);
+    assert_eq!(view(&model).settings.skip_forward_secs.value, 30);
+}
+
+#[test]
+fn settings_that_arrive_while_the_editor_is_open_are_what_it_shows_and_measures_against() {
+    let mut model = editor_opened_before_the_settings_were_read();
+    send(&mut model, recovered());
+
+    let shown = view(&model);
+    assert!(shown.settings_known);
+    assert_eq!(shown.settings.skip_forward_secs.value, 60);
+    assert!(shown.settings.skip_forward_secs.is_set);
+    // Nothing was changed, so there is nothing to save.
+    assert!(!shown.dirty);
+
+    // The reviewer's sequence: set 45, reset to follow each source, rename, save. The reset is a
+    // real change from the stored 60 and is written, so the override does not survive it.
+    send(
+        &mut model,
+        Event::SetPlaylistDraftSetting(SettingChange::SkipForwardSecs(Some(45))),
+    );
+    send(
+        &mut model,
+        Event::SetPlaylistDraftSetting(SettingChange::SkipForwardSecs(None)),
+    );
+    send(&mut model, Event::RenamePlaylistDraft("Evening".into()));
+    send(&mut model, Event::SavePlaylistDraft);
+    let writes = setting_writes(&saved_ok(&mut model));
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0].0, SettingsScope::Playlist("p".into()));
+    assert!(
+        !writes[0].1.contains("skip_forward_secs"),
+        "{}",
+        writes[0].1
+    );
+    assert_eq!(model.playlist_settings["p"].skip_forward_secs, None);
+}
+
+#[test]
+fn an_edit_made_before_the_settings_arrive_and_its_undo_use_the_recovered_settings() {
+    let mut model = editor_opened_before_the_settings_were_read();
+    send(&mut model, Event::RenamePlaylistDraft("Evening".into()));
+    send(&mut model, recovered());
+
+    // Undo goes back to the state before the rename, which has the recovered settings in it
+    // and not the guess the editor opened with.
+    send(&mut model, Event::UndoPlaylistEdit);
+    assert_eq!(view(&model).name, "Morning");
+    assert_eq!(view(&model).settings.skip_forward_secs.value, 60);
+    assert!(!view(&model).dirty);
+    send(&mut model, Event::RedoPlaylistEdit);
+    assert_eq!(view(&model).settings.skip_forward_secs.value, 60);
+}
+
+#[test]
+fn a_settings_read_that_keeps_failing_leaves_the_editor_locked_and_writes_nothing() {
+    let mut model = editor_opened_before_the_settings_were_read();
+    send(
+        &mut model,
+        Event::SettingsLoaded(Box::new(StorageResult::Error("db locked".into()))),
+    );
+    assert!(!view(&model).settings_known);
+    send(&mut model, Event::RenamePlaylistDraft("Evening".into()));
+    send(&mut model, Event::SavePlaylistDraft);
+    // The playlist saves and its settings document is left alone.
+    assert!(setting_writes(&saved_ok(&mut model)).is_empty());
+}
+
+#[test]
+fn an_editor_opened_after_the_settings_were_read_is_not_locked() {
+    let model = with_saved_playlist();
+    assert!(view(&model).settings_known);
+    let mut model = Model::default();
+    send(&mut model, Event::NewPlaylist);
+    // A new playlist has no saved settings to wait for.
+    assert!(view(&model).settings_known);
+}

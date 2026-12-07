@@ -532,6 +532,9 @@ pub(crate) fn on_loaded(model: &mut Model, result: StorageResult) -> Cmd {
             touched.push(scope);
         }
     }
+    // An editor that opened before they were read takes them now, with any change made before
+    // they arrived already in them.
+    crate::playlist_editor::on_settings_loaded(model);
     // What was read may change the settings of an episode restored before it arrived.
     refresh_active(model);
     let mut cmd = render();

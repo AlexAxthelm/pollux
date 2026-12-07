@@ -68,6 +68,12 @@ pub struct PlaylistEditor {
     pub settings: Settings,
     /// The settings as they were when the editor opened.
     pub saved_settings: Settings,
+    /// Whether the saved settings had been read when the editor opened. When they had not
+    /// (the launch read failed or is still out) `saved_settings` is only a guess, so the
+    /// settings cannot be edited yet: the draft would be measured against the wrong baseline,
+    /// and a reset could be lost. Once they arrive the editor takes them (`on_settings_loaded`).
+    /// A new playlist has none to read, so for it this is always true.
+    pub settings_known: bool,
     /// A choice of sources held until the listener says whether to make a loop (`loops.rs`).
     pub pending_loop: Option<loops::PendingLoop>,
     /// What can be undone and redone (`history.rs`).
@@ -107,6 +113,7 @@ pub(crate) fn new_blank(model: &mut Model) -> Cmd {
         preview: None,
         settings: Settings::default(),
         saved_settings: Settings::default(),
+        settings_known: true,
         pending_loop: None,
         history: history::History::default(),
     });
@@ -144,6 +151,7 @@ pub(crate) fn edit(model: &mut Model, playlist_id: &str) -> Cmd {
         preview: None,
         settings: settings.clone(),
         saved_settings: settings,
+        settings_known: model.settings_loaded,
         pending_loop: None,
         history: history::History::default(),
     });
@@ -264,8 +272,30 @@ pub(crate) fn set_setting(model: &mut Model, change: SettingChange) -> Cmd {
     let Some(editor) = draft_mut(model) else {
         return Command::done();
     };
+    // Not before the saved settings are known: see `PlaylistEditor::settings_known`.
+    if !editor.settings_known {
+        return Command::done();
+    }
     editor.settings.apply(change);
     render()
+}
+
+/// The saved settings have been read. An open editor that opened without them takes them as what
+/// the playlist's settings are: the draft, its baseline and every step of its history, none of
+/// which could have been edited, since the settings were locked until now.
+pub(crate) fn on_settings_loaded(model: &mut Model) {
+    let Some(editor) = model.playlist_editor.as_mut().filter(|e| !e.settings_known) else {
+        return;
+    };
+    let known = model
+        .playlist_settings
+        .get(&editor.draft.id)
+        .cloned()
+        .unwrap_or_default();
+    editor.settings = known.clone();
+    editor.saved_settings = known.clone();
+    editor.history.replace_settings(&known);
+    editor.settings_known = true;
 }
 
 /// Closes the editor and drops the draft. Refused while a save is out.
@@ -430,6 +460,7 @@ pub(crate) fn view(model: &Model) -> Option<PlaylistEditorView> {
         loop_prompt: loops::prompt(model),
         can_undo: editor.history.can_undo(),
         can_redo: editor.history.can_redo(),
+        settings_known: editor.settings_known,
         // A reset gives what the global setting says, so that is what an unset value shows. A
         // playlist's own page cannot show one inherited value, since it varies by source.
         settings: settings::settings_view(
