@@ -1,8 +1,7 @@
 import App
 import Foundation
-import Testing
-
 @testable import Pollux
+import Testing
 
 // MARK: - Test doubles
 
@@ -21,8 +20,8 @@ private final class MockURLProtocol: URLProtocol, @unchecked Sendable {
     }
 
     private static let lock = NSLock()
-    nonisolated(unsafe) private static var stub = Stub()
-    nonisolated(unsafe) private static var onStart: (@Sendable () -> Void)?
+    private nonisolated(unsafe) static var stub = Stub()
+    private nonisolated(unsafe) static var onStart: (@Sendable () -> Void)?
 
     static func configure(_ stub: Stub, onStart: (@Sendable () -> Void)? = nil) {
         lock.lock()
@@ -31,8 +30,13 @@ private final class MockURLProtocol: URLProtocol, @unchecked Sendable {
         self.onStart = onStart
     }
 
-    override class func canInit(with _: URLRequest) -> Bool { true }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override static func canInit(with _: URLRequest) -> Bool {
+        true
+    }
+
+    override static func canonicalRequest(for request: URLRequest) -> URLRequest {
+        request
+    }
 
     override func startLoading() {
         Self.lock.lock()
@@ -60,7 +64,9 @@ private final class MockURLProtocol: URLProtocol, @unchecked Sendable {
         }
 
         onStart?()
-        if stub.stall { return }
+        if stub.stall {
+            return
+        }
         client.urlProtocolDidFinishLoading(self)
     }
 
@@ -142,8 +148,7 @@ private func downloadsRelativePath(episodeId: String, url: URL) -> String {
 
 @Suite("DownloadManager", .serialized)
 struct DownloadManagerTests {
-
-    @Test func successfulDownloadStoresTheFileAndReportsItsSize() async throws {
+    @Test func `successful download stores the file and reports its size`() async throws {
         let root = makeTempRoot()
         let manager = try makeManager(root: root)
         let body = Data((0 ..< 300).map { UInt8($0 % 251) })
@@ -160,7 +165,7 @@ struct DownloadManagerTests {
         #expect(stored == body)
     }
 
-    @Test func nonSuccessStatusFailsWithoutLeavingAFile() async throws {
+    @Test func `non success status fails without leaving A file`() async throws {
         let root = makeTempRoot()
         let manager = try makeManager(root: root)
         MockURLProtocol.configure(.init(statusCode: 404, body: Data("not found".utf8)))
@@ -182,7 +187,7 @@ struct DownloadManagerTests {
         ))
     }
 
-    @Test func cancellingAnInFlightDownloadReturnsCancelledAndLeavesNoFile() async throws {
+    @Test func `cancelling an in flight download returns cancelled and leaves no file`() async throws {
         let root = makeTempRoot()
         let manager = try makeManager(root: root)
         let started = StartSignal()
@@ -210,7 +215,7 @@ struct DownloadManagerTests {
         ))
     }
 
-    @Test func deletingAStoredFileIsIdempotent() async throws {
+    @Test func `deleting A stored file is idempotent`() async throws {
         let root = makeTempRoot()
         let manager = try makeManager(root: root)
         let relativePath = "Downloads/keep.mp3"
@@ -229,7 +234,7 @@ struct DownloadManagerTests {
         #expect(second == .deleted)
     }
 
-    @Test func progressIsReportedWithMonotonicBytesAndTheKnownTotal() async throws {
+    @Test func `progress is reported with monotonic bytes and the known total`() async throws {
         let root = makeTempRoot()
         let manager = try makeManager(root: root)
         let body = Data(count: 5000)
@@ -253,7 +258,7 @@ struct DownloadManagerTests {
         #expect(samples.last?.received == UInt64(body.count))
     }
 
-    @Test func fileNameAvoidsCollisionsBetweenSimilarIds() throws {
+    @Test func `file name avoids collisions between similar ids`() throws {
         let url = try #require(URL(string: "https://example.com/a.mp3"))
         // Ids that a lossy char-replacement scheme would collapse to the same name.
         let first = DownloadManager.fileName(episodeId: "ep-1", url: url)
@@ -264,13 +269,13 @@ struct DownloadManagerTests {
         #expect(first.hasSuffix(".mp3"))
     }
 
-    @Test func fileNameOmitsExtensionWhenTheUrlHasNone() throws {
+    @Test func `file name omits extension when the url has none`() throws {
         let url = try #require(URL(string: "https://example.com/audio"))
         let name = DownloadManager.fileName(episodeId: "ep-1", url: url)
         #expect(!name.contains("."), "no URL extension means no dotted suffix")
     }
 
-    @Test func unknownSizeProgressIsThrottled() async throws {
+    @Test func `unknown size progress is throttled`() async throws {
         let root = makeTempRoot()
         // A long interval means the time throttle should let at most the first report
         // through, no matter how many write callbacks a chunked body produces.

@@ -82,7 +82,7 @@ final class StubServer: @unchecked Sendable {
         return configuration
     }
 
-    // Called by `StubProtocol` on a URLSession thread.
+    /// Called by `StubProtocol` on a URLSession thread.
     fileprivate func handle(_ proto: StubProtocol, path: String, headers: [String: String]) {
         lock.lock()
         seen.append(Request(path: path, headers: headers))
@@ -130,8 +130,13 @@ private final class StubRegistry: @unchecked Sendable {
 }
 
 final class StubProtocol: URLProtocol, @unchecked Sendable {
-    override class func canInit(with _: URLRequest) -> Bool { true }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override static func canInit(with _: URLRequest) -> Bool {
+        true
+    }
+
+    override static func canonicalRequest(for request: URLRequest) -> URLRequest {
+        request
+    }
 
     override func startLoading() {
         guard let url = request.url else { return }
