@@ -85,8 +85,9 @@ private struct RootView: View {
             }
     }
 
-    /// Dismisses the player and shows what playback was started from. A subscription is
-    /// the only source for now; a playlist will get its own case here.
+    /// Dismisses the player and shows what playback was started from: the show's page, or the
+    /// playlist's. A playlist that no longer exists, or that this version cannot read, has no
+    /// page, so for one this does nothing.
     private func goToSource(of player: PlayerView) {
         switch player.source {
         case let .subscription(id):
@@ -96,6 +97,12 @@ private struct RootView: View {
             showPlayer = false
             path = NavigationPath()
             path.append(subscription)
+        case let .playlist(id):
+            guard core.view.library.playlists.contains(where: { $0.id == id && $0.readable })
+            else { return }
+            showPlayer = false
+            path = NavigationPath()
+            path.append(PlaylistDestination(id: id))
         }
     }
 }

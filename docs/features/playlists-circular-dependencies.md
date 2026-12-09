@@ -26,7 +26,7 @@ Resolution cost in a densely cross-linked cluster is a known risk. A bound on th
 
 When the user adds a source that already includes this playlist (directly or through other
 playlists), the editor asks first, says what will be left out, and links to this page. See
-[[playlists-editor]] and [[US-0244 Be asked before making a playlist loop]]. *Not built yet.*
+[[playlists-editor]] and [[US-0244 Be asked before making a playlist loop]]. *Built* (the question and "Add anyway"; see "The confirmation before a loop" in [[playlists-editor]]); *not built:* the link to documentation, which the app has no pages for.
 
 ## Future: Marking existing loops
 

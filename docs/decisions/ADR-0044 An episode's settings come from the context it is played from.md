@@ -50,3 +50,10 @@ Which settings exist at which level is declared per setting. Playback-time setti
 - Storage, download and refresh settings are **requests, not context lookups**. A playlist is evaluated like a subscription: each one that contains an episode can request that it be downloaded or retained, and the storage rules combine those requests (default: retain), as in [[storage-eviction]] and [[US-0044 Retention rules interactions]]. They don't resolve along the context stack, because there's no playback context for them. The setting values themselves (the "keep 1" or "keep all" fields) still follow the cascade at each owner.
 - Changing speed or skip from the player affects the current player session only for now; saving it to the episode or context is deferred.
 - Revisit if the full-path cost proves too high; entry-point-only is the cheaper fallback.
+
+## As built
+
+- **The resolved values are not stored with the play context.** The saved context is the episode id, the source and the route (`SavePlayContext`, `play_context`; [[DATA_MODEL]]). The values are resolved from the route when the episode starts and again on a cold start (`resolve_for_route`), and the playing episode holds them in memory. This differs from "stored with the play context" above, and the decision keeps the behaviour: a cold start restores the same values as long as the settings have not changed.
+- **A step that is gone contributes nothing.** On a restore, or a start from a stale route, a deleted playlist or a removed source entry adds no level, so an unset value falls to the next level up (the show, then global). While the episode plays, a settings edit re-resolves only when `route_intact` is true; otherwise the episode keeps the values it has until it ends, as the decision says.
+- **Settings read before they exist.** If the saved settings have not arrived when an episode starts, the values come from the defaults and are resolved again when they do (`settings::on_loaded`).
+- **Open if it matters:** a restore that needs values the settings no longer give (for example after a level was reset) would be the reason to store them. Nothing has needed it yet.

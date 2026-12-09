@@ -120,16 +120,15 @@ value wins, walking up from the episode:
 
 ## As built
 
-The global and subscription levels are built, in the core and in the app. The core has one
+The global, subscription and playlist levels are built, in the core and in the app. The core has one
 settings type shared by every level, where an unset value is `None`, and one resolver that takes
-the levels that apply, most local first, and returns every setting with a concrete value. The
-player calls it with the episode's own subscription's settings, then the global ones, so a
-subscription that sets a skip or rewind beats the global value and one that leaves it unset
-follows it. Adding a level (a playlist on the route) is adding a layer, not changing the
-resolver. Resolution is not cached: it runs where a value is needed (a skip, a resume, starting
-an episode) and when the player view and the settings pages are built, which is on every render,
-position ticks included. It is a few comparisons, so that is fine; if it ever isn't, the resolved
-values can be cached on the active playback. This is how it works today, with the two levels that are built. Once playlists exist, the route and the resolved values are taken when an episode starts and kept with the play context, and the player uses that copy, which re-resolves along the same route when a setting at a level on it is edited ([[ADR-0044 An episode's settings come from the context it is played from]]).
+the levels that apply, most local first, and returns every setting with a concrete value. Adding a
+level is adding a layer, not changing the resolver. When an episode starts, the route and the
+resolved values are taken and kept on the active playback, and the player uses that copy; it is
+resolved again along the same route when a setting at a level on it is edited
+([[ADR-0044 An episode's settings come from the context it is played from]]). The settings pages
+resolve what they show when they are built. How the levels combine along a route is under
+"Settings along the route" below.
 
 Each settings page shows, for each setting, the value in effect, what a reset would give, and
 whether it is set:
@@ -142,8 +141,26 @@ whether it is set:
 - A value set to the same number as the one it would inherit still counts as set (see Seeing
   what is customised).
 
-Not built yet: playlist and episode settings and their pages ("Follows each source"), walking the
-route through included playlists, and the Advanced filter. See [[settings]] for the screens and
+### Settings along the route (playlists)
+
+A playlist is a level with its own settings, and an episode played from a playlist resolves its
+**skip forward, skip back and rewind on resume** along its route (`settings::resolve_for_route`):
+the playlist playback started from, then each playlist it includes down to the one the episode came
+through, then the episode's show, then global; the first level that sets a value wins, setting by
+setting, so one playlist can win one and leave another to its source. A playlist that is gone, one
+that has set nothing and a queue step add nothing. The values are resolved **when the episode starts
+and kept with it** (`ActivePlayback::settings`), and resolved again when a setting is changed, **but
+only while every step of the route still exists** (the playlist and the source entry it came
+through; before the playlists have been read nothing counts as gone). With a step gone the episode
+keeps the values it has until it ends, as the ADR says. The same episode chosen from another context
+while it plays takes that context's settings, and settings that arrive after an episode was
+restored at launch reach it. Next episode is not resolved along the route: it is the active
+playlist's own value, else the global one. A playlist's settings page (in the editor) shows "Follows
+each source" for an unset value. Not as the ADR describes: the resolved values are **not stored with
+the play context**, so after a restart they are resolved again from the route; they differ from the
+ones the episode had only if a step of the route was also gone by then.
+
+Not built yet: episode settings and their pages, a playlist's settings page outside the editor, showing one value when every source agrees, and the Advanced switch on pages other than a playlist's editor (it is built there, with the skip and rewind overrides behind it; the core says per level which settings are advanced). See [[settings]] for the screens and
 [[ADR-0045 Settings are saved as one JSON document per level]] for how settings are saved.
 
 ## Open questions
