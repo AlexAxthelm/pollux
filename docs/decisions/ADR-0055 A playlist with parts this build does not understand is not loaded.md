@@ -39,7 +39,7 @@ This is option 4, applied to everything. Options 2 and 3 stay possible later; th
 
 ### As built
 
-- **Rules:** `Playlist::from_stored` fails for a rule whose JSON does not read (`Unreadable::Rule`).
+- **Rules:** `Playlist::from_stored` fails for a rule whose JSON does not read (`Unreadable::Rule`), and that includes a field it does not know inside a rule it does (`deny_unknown_fields` on `PlaylistRule`), since saving would drop the field.
 - **Sources:** the shell leaves a source row of an unknown kind in place and reports its kind with the playlist (`StoredPlaylist.unread_sources`); `from_stored` fails when there are any (`Unreadable::Source`).
 - The core lists such a playlist as `readable: false` with `unreadable_reason` (`UnreadablePlaylist`), and the row shows the reason in full. It is not in the model as a playlist, so nothing resolves, plays or saves it.
 
