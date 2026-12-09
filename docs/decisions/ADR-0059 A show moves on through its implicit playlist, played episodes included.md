@@ -38,7 +38,9 @@ An episode played from a show moves on when it ends, as one played from a playli
   From the top is the way to skip the played ones; a show that should do that can set it itself.
 - #needs-decision **Should a show skip played episodes by default?** The listener expects to decide once it has
   been used in practice. Changing it means a different default for Next episode on shows, not a new mechanism.
+  It ties to Play on a show starting the show's implicit playlist ([[ADR-0060 A show's move-on may later go through the playlist resolver]]),
+  which would probably leave played episodes out; the two are to be settled together when that is picked up.
 - Built as a dedicated path (`show_successor` in `playlist_advance.rs`), not through the playlist resolver.
   Whether it should be is open: [[ADR-0060 A show's move-on may later go through the playlist resolver]].
-  A removed-from-feed episode is in the list like any other; no rule yet.
+  An episode removed from its feed is in the list like any other. It plays if its file is downloaded; one that is not downloaded cannot, and [[US-0262 Skip episodes whose audio is gone when moving on]] covers skipping it.
 - Supersedes [[ADR-0006 No auto-advance until playlists exist]].
