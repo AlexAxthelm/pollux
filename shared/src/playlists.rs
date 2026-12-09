@@ -308,7 +308,7 @@ pub(crate) fn on_episode_fetched(model: &mut Model, seq: u32, result: StorageRes
         && model.advance.is_none()
         && model.advance_retry.is_none();
     if is_active {
-        return player::resume_in_context(model, source, route);
+        return player::resume_in_context(model, source, route, request.autoplay);
     }
     player::start_episode(model, episode, source, route, request.autoplay)
 }

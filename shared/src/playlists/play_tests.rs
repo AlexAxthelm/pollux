@@ -697,3 +697,79 @@ fn a_pause_does_not_carry_over_to_the_next_request() {
     let effects = answer_fetch(&mut model, second, full("b1", "b"));
     assert_eq!(loads_with_autoplay(&effects), vec![true]);
 }
+
+// --- The same intent, when the episode asked for is the one already playing (07-01) ---
+
+/// "a1" playing from "p"; the listener asks for it from "q" (a different playlist, so a new
+/// context), and the reads are still to come.
+fn requesting_the_playing_episode_from_another_playlist() -> (Model, u32) {
+    let mut model = model_with(vec![
+        playlist("p", vec![show("a")]),
+        playlist("q", vec![show("a")]),
+    ]);
+    playing(&mut model, "p", "a1", "a", vec![row("a1", "a", 10)]);
+    let seq = press(&mut model, "q", Some("a1"), None);
+    (model, seq)
+}
+
+#[test]
+fn a_pause_while_the_playing_episode_is_requested_again_keeps_it_paused() {
+    let (mut model, seq) = requesting_the_playing_episode_from_another_playlist();
+
+    send(&mut model, Event::Pause);
+    answer_read(&mut model, seq, vec![row("a1", "a", 10)]);
+    let effects = answer_fetch(&mut model, seq, full("a1", "a"));
+
+    let active = model.active_playback.as_ref().expect("still active");
+    assert!(!active.is_playing);
+    // The context moved to the playlist it was asked from, and nothing started.
+    assert_eq!(active.source, EpisodeSource::Playlist { id: "q".into() });
+    assert!(!player_ops(&effects)
+        .iter()
+        .any(|op| matches!(op, PlayerOperation::Play | PlayerOperation::Load { .. })));
+}
+
+#[test]
+fn a_pause_between_the_two_reads_keeps_the_playing_episode_paused() {
+    let (mut model, seq) = requesting_the_playing_episode_from_another_playlist();
+    answer_read(&mut model, seq, vec![row("a1", "a", 10)]);
+
+    send(&mut model, Event::Pause);
+    let effects = answer_fetch(&mut model, seq, full("a1", "a"));
+
+    assert!(!is_playing(&model));
+    assert!(!player_ops(&effects)
+        .iter()
+        .any(|op| matches!(op, PlayerOperation::Play)));
+}
+
+#[test]
+fn an_interruption_while_the_playing_episode_is_requested_again_is_not_overridden() {
+    let (mut model, seq) = requesting_the_playing_episode_from_another_playlist();
+
+    send(&mut model, Event::Interrupted { resumable: false });
+    answer_read(&mut model, seq, vec![row("a1", "a", 10)]);
+    answer_fetch(&mut model, seq, full("a1", "a"));
+
+    assert!(!is_playing(&model));
+}
+
+#[test]
+fn a_play_after_the_pause_resumes_the_playing_episode_requested_again() {
+    let (mut model, seq) = requesting_the_playing_episode_from_another_playlist();
+
+    send(&mut model, Event::Pause);
+    send(&mut model, Event::Play);
+    answer_read(&mut model, seq, vec![row("a1", "a", 10)]);
+    answer_fetch(&mut model, seq, full("a1", "a"));
+
+    assert!(is_playing(&model));
+}
+
+#[test]
+fn requesting_the_playing_episode_again_without_a_pause_leaves_it_playing() {
+    let (mut model, seq) = requesting_the_playing_episode_from_another_playlist();
+    answer_read(&mut model, seq, vec![row("a1", "a", 10)]);
+    answer_fetch(&mut model, seq, full("a1", "a"));
+    assert!(is_playing(&model));
+}
