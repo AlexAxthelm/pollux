@@ -248,19 +248,10 @@ fn show_successor(
         .filter(|e| e.subscription_id == show_id)
         .collect();
     // The same ordering the show's page uses, ties included.
-    list.sort_by(|a, b| {
-        order.compare(
-            OrderKey {
-                pub_date: a.pub_date,
-                title: &a.title,
-                id: &a.id,
-            },
-            OrderKey {
-                pub_date: b.pub_date,
-                title: &b.title,
-                id: &b.id,
-            },
-        )
+    order.sort(&mut list, |e| OrderKey {
+        pub_date: e.pub_date,
+        title: &e.title,
+        id: &e.id,
     });
     let next_episode = settings::resolve(
         model

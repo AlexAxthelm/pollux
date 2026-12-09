@@ -1028,7 +1028,7 @@ fn sort_episodes(episodes: &mut [EpisodeSummary], order: EpisodeSortOrder) {
             id: &e.id,
         }
     }
-    episodes.sort_by(|a, b| order.compare(key(a), key(b)));
+    order.sort(episodes, key);
 }
 
 /// Queues an episode's download (and starts it if nothing is in flight). Only a

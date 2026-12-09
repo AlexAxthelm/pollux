@@ -455,7 +455,8 @@ pub(crate) fn start_episode(
 
 /// Resumes the active episode, rewinding slightly for context.
 pub(crate) fn play(model: &mut Model) -> Cmd {
-    // A playlist start still reading: Play takes back an earlier request for silence.
+    // A playlist start still reading: Play takes back an earlier request for silence. This comes
+    // first on purpose: with nothing playing yet, the early return below would otherwise skip it.
     if let Some(pending) = model.playlist_play.as_mut() {
         pending.autoplay = true;
     }
