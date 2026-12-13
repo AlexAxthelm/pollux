@@ -231,12 +231,14 @@ extension DatabaseManager {
     static func episodeSourceColumns(_ source: EpisodeSource) -> (kind: String, id: String) {
         switch source {
         case let .subscription(id): ("Subscription", id)
+        case let .playlist(id): ("Playlist", id)
         }
     }
 
     static func episodeSource(kind: String, id: String) -> EpisodeSource {
         switch kind {
         case "Subscription": .subscription(id: id)
+        case "Playlist": .playlist(id: id)
         default: fatalError(
                 "Unknown EpisodeSource kind in DB: '\(kind)' — add a case to "
                     + "episodeSource(kind:id:) and episodeSourceColumns(_:)",

@@ -34,7 +34,7 @@ Settings are organized into sections on a single scrollable screen.
 - Next episode behavior — "Play next" (in sequence) vs. "From the top", the first episode of the list that is not played (default: play next). Resolves for the active context only, then global; it does not walk the route ([[ADR-0044 An episode's settings come from the context it is played from]])
 
 ### Library
-- Episode order for a show — Newest first, Oldest first or Title A–Z (global default: newest first; a per-show override). It is the order the show's implicit playlist plays in and applies to shows only, not to user-made playlists ([[ADR-0028 A subscription is an implicit single-feed playlist]]). *Not built yet: today the Sort is a view choice kept on the open show page.*
+- Episode order for a show — Newest first, Oldest first or Title A–Z (global default: newest first; a per-show override). It is the order the show's implicit playlist plays in and applies to shows only, not to user-made playlists ([[ADR-0028 A subscription is an implicit single-feed playlist]]). *As built: stored as `episode_order` (`newest_first`, `oldest_first`, `title_a_z`) in the global and per-show documents, and the show page's Sort menu writes the show's value, so what is listed is what plays. It is also a row under **Library** on the global page and the show's settings page. A playlist's settings ignore it. Advancing from a show uses this order ([[playlists-playback]]).*
 - Unplayed count display — total unplayed vs. immediately available unplayed
   (default: total)
 
@@ -71,11 +71,14 @@ Settings for power-users. Should be hidden by default, but can be shown
 ## As built
 
 The global Settings screen is reached from the gear in the library toolbar. Of the sections
-above, only three **Playback** settings exist so far:
+above, only some **Playback** settings and the **Advanced** opt-in exist so far:
 
 - **Skip forward** (10, 15, 30, 45, 60 or 90 s; default 30 s)
 - **Skip back** (same choices; default 15 s)
 - **Rewind on resume** (Off, 3, 5 or 10 s; default 3 s)
+- **Next episode** (Play next or From the top; default Play next): how a playlist moves on when an episode ends, used when the playlist sets none of its own ([[playlists-playback]]). Its row also has the sentence on what the two do, an unset value reads "(default)", and a reset gives Play next.
+- **Show advanced settings** (an **Advanced** section; off by default): the permanent opt-in of [[US-0176 Advanced settings always available]]. On, every page that has an **Advanced** switch shows what is behind it and drops the switch (today the playlist editor's). It is a preference of the global level, saved in the global settings document (`show_advanced`) and read from there only, and `ViewModel::show_advanced` carries it. Turning it off puts the setting back to unset.
+  Checked in the simulator: the global page shows Next episode with "(default)" and the Advanced section; choosing From the top shows "Reset to Play next", and turning on Show advanced settings makes a new playlist's editor show the skip and rewind rows with no Advanced switch and Next episode inherit From the top.
 
 Each row is a picker. A setting the user hasn't set reads "(default)"; one they have set shows
 a "Reset to 30 s" button instead. Choosing the default's own number is still a choice, so it
@@ -106,22 +109,22 @@ the screen only offers the presets.
   A podcast's skip or rewind beats the global one; a value the podcast leaves unset follows it.
   Checked in the simulator: the player's buttons read −10 and +60 with the podcast set to 10 and
   60 s, and fell back to the global values when reset.
+- **A settings write that fails is shown** ([[US-0236 Be told when a setting couldn't be saved]]). The write's answer names the level it was for (`SettingsSaved { scope, result }`). On an error the core remembers that level (`Model::settings_save_failed`; the change stays in effect for this run) and `ViewModel::settings_save_error` carries the words: "A setting couldn't be saved. It works for now, but may revert the next time you open the app." The shell shows it as a notice with **Try again** at the top of the library, the settings pages, a playlist's page and a show's page (a write can fail after the screen that made the change has closed: a playlist's settings are written when it is saved, from its page, and the show page's Sort menu writes the show's Episode order). **Try again** (`RetrySettingsSave`) writes every failed level again as it is now. The notice for a level goes when a write of that level works, whether it is the retry or the next change (a level is saved whole, so it carries the earlier change too), and when its playlist is deleted. Two failed levels are two things to put right, one notice. Checked in the simulator with a database that rejected settings writes: the notice appeared on the Settings page with the change still in effect, **Try again** kept it while the failure lasted and cleared it once writes worked, and the saved document had the value. *Known limit:* if the app is quit after a failed write and before a retry works, the change is lost, as the notice says; for a playlist's settings the draft and its undo history are already gone by then.
 - **Not built yet:**
   - the other sections (next-episode behavior, library, downloads and storage, refresh interval,
     gestures, notifications, appearance, advanced) and the **Advanced** filter
     ([[US-0233 Advanced settings depend on what is being edited]]);
-  - playlist and episode settings pages, and playlists on the context stack;
+  - episode settings pages, and a playlist's settings page outside the editor (a playlist's skip, rewind and next-episode values are set in its editor, saved and used; see [[settings-cascade]], "Settings along the route");
   - a list of subscriptions and playlists on the global page (see Subscription and playlist
     settings above); a subscription's page is reached only from its own page for now;
-  - the **Advanced** filter on a subscription's page: none of the three settings is advanced yet;
+  - the **Advanced** switch outside a playlist's editor: it is built there, where the three playback settings sit behind it (the core declares per level which settings are advanced, `settings::is_advanced`); on the global page and a subscription's none is advanced yet, the permanent opt-in is built (see Show advanced settings above);
   - the subscription settings that aren't playback (refresh interval, download rules);
   - dropping a subscription's settings in the core when unsubscribe is built
     ([[subscription-unsubscribe]]);
-  - telling the user when saved settings can't be read or a change couldn't be saved
-    ([[US-0235 Be told when saved settings can't be read]], [[US-0236 Be told when a setting couldn't be saved]]).
-    Until then a failed save is silent and the change is lost at the next launch. After a failed
-    read, changes are kept in memory and the read is retried each time the app comes to the
-    foreground; once it succeeds they are saved, and if it keeps failing they last for the session only;
+  - telling the user when saved settings can't be read ([[US-0235 Be told when saved settings can't be read]]).
+    After a failed read, changes are kept in memory and the read is retried each time the app comes
+    to the foreground; once it succeeds they are saved, and if it keeps failing they last for the
+    session only, silently;
   - search, export and the new-setting notices ([[settings-ui]]);
   - a VoiceOver pass on the screens ([[settings-ui]]).
 

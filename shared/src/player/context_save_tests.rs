@@ -198,3 +198,22 @@ fn a_restored_episode_is_already_saved() {
 
     assert!(context_saves(&effects).is_empty());
 }
+
+#[test]
+fn the_retry_carries_the_route_and_not_only_the_source() {
+    let mut model = started();
+    // As if this episode had been reached through a playlist.
+    let route = PlaybackRoute::from_playlist_steps([("p1".to_string(), "entry-1".to_string())]);
+    if let Some(active) = model.active_playback.as_mut() {
+        active.route = route.clone();
+    }
+    saved(&mut model, "e1", StorageResult::Error("disk full".into()));
+
+    let effects = tick(&mut model, 30);
+
+    let expected = serde_json::to_string(&route).expect("a route serializes");
+    assert!(storage_ops(&effects).iter().any(|op| matches!(
+        op,
+        StorageOperation::SavePlayContext { route_json, .. } if *route_json == expected
+    )));
+}

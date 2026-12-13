@@ -11,8 +11,9 @@
 //! only takes the layers that apply, most local first, and the first one that sets a value
 //! wins. Adding a level is adding a layer to the list, not a change here.
 //!
-//! The global and subscription levels exist so far. Each is saved as one JSON document, written
-//! by the core and kept opaque by the shell (ADR-0045).
+//! The global, subscription and playlist levels exist. Each is saved as one JSON document, written
+//! by the core and kept opaque by the shell (ADR-0045). `resolve_for_route` builds the layers for
+//! an episode played by a route: the playlists on it, then its show, then global.
 
 use std::ops::RangeInclusive;
 
@@ -22,9 +23,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::capabilities::storage::{StorageOperation, StorageResult};
 use crate::defaults::{RESUME_REWIND_SECS, SKIP_BACKWARD_SECS, SKIP_FORWARD_SECS};
+use crate::domain::{EpisodeSortOrder, PlaybackRoute, RouteStep};
 use crate::effect::Effect;
 use crate::model::Model;
-use crate::view_model::{SettingValue, SettingsView};
+use crate::playlists::find_playlist;
+use crate::view_model::{
+    EpisodeOrderSettingView, NextEpisodeSettingView, SettingValue, SettingsView,
+};
 use crate::Event;
 
 type Cmd = Command<Effect, Event>;
@@ -50,12 +55,60 @@ pub struct Settings {
     pub skip_back_secs: Option<u32>,
     /// Seconds playback rewinds when it resumes, so the listener hears what they missed.
     pub resume_rewind_secs: Option<u32>,
+    /// How a playlist chooses the episode that follows the one that finished. Only the active
+    /// playlist's own value and the global one count: it does not follow the route of the playing
+    /// episode (ADR-0044).
+    pub next_episode: Option<NextEpisode>,
+    /// Whether to show the advanced settings all the time (US-0176). A preference of the global
+    /// level only: it is read from there and does not cascade (`show_advanced`).
+    pub show_advanced: Option<bool>,
+    /// The order a show's episodes are listed and played in, as its implicit playlist (ADR-0028).
+    /// Applies to shows and the global default only: a user-made playlist's order comes from its
+    /// own rules.
+    pub episode_order: Option<EpisodeSortOrder>,
     /// Keys in the saved document that this build has no setting for, kept as read.
     pub(crate) unknown: serde_json::Map<String, serde_json::Value>,
 }
 
 /// The keys this build knows. Anything else in a document is kept in `Settings::unknown`.
-const KNOWN_KEYS: [&str; 3] = ["skip_forward_secs", "skip_back_secs", "resume_rewind_secs"];
+const KNOWN_KEYS: [&str; 6] = [
+    "skip_forward_secs",
+    "skip_back_secs",
+    "resume_rewind_secs",
+    "next_episode",
+    "show_advanced",
+    "episode_order",
+];
+
+/// How playback moves on when a playlist episode ends (ADR-0049).
+#[derive(Facet, Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(C)]
+pub enum NextEpisode {
+    /// The episode that follows the finished one in the list as it is then.
+    #[default]
+    PlayNext,
+    /// The first episode of the list that is not played, the finished one counting as played; it
+    /// ends when every episode is played.
+    FromTheTop,
+}
+
+impl NextEpisode {
+    /// How the value is written in a saved document.
+    fn key(self) -> &'static str {
+        match self {
+            Self::PlayNext => "play_next",
+            Self::FromTheTop => "from_the_top",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "play_next" => Some(Self::PlayNext),
+            "from_the_top" => Some(Self::FromTheTop),
+            _ => None,
+        }
+    }
+}
 
 /// The seconds a skip setting accepts. A skip of 0 would do nothing, and a skip past an hour is
 /// not a skip, so a saved value outside this is treated as a bad value (unset) rather than
@@ -65,13 +118,31 @@ pub(crate) const SKIP_SECS_RANGE: RangeInclusive<u32> = 1..=3600;
 /// The seconds the rewind on resume accepts. 0 is valid, and means no rewind.
 pub(crate) const REWIND_SECS_RANGE: RangeInclusive<u32> = 0..=600;
 
-/// The level a [`Settings`] belongs to: the global one, or one subscription's. A playlist
-/// will add a variant carrying its id, as `EpisodeSource` does.
+/// How an episode order is written in a saved document.
+fn order_key(order: EpisodeSortOrder) -> &'static str {
+    match order {
+        EpisodeSortOrder::PubDateDesc => "newest_first",
+        EpisodeSortOrder::PubDateAsc => "oldest_first",
+        EpisodeSortOrder::TitleAsc => "title_a_z",
+    }
+}
+
+fn order_from_key(key: &str) -> Option<EpisodeSortOrder> {
+    match key {
+        "newest_first" => Some(EpisodeSortOrder::PubDateDesc),
+        "oldest_first" => Some(EpisodeSortOrder::PubDateAsc),
+        "title_a_z" => Some(EpisodeSortOrder::TitleAsc),
+        _ => None,
+    }
+}
+
+/// The level a [`Settings`] belongs to: the global one, or one subscription's or playlist's.
 #[derive(Facet, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[repr(C)]
 pub enum SettingsScope {
     Global,
     Subscription(String),
+    Playlist(String),
 }
 
 /// One level's saved settings JSON, as the shell stores and returns it (ADR-0045).
@@ -89,6 +160,10 @@ pub enum SettingChange {
     SkipForwardSecs(Option<u32>),
     SkipBackSecs(Option<u32>),
     ResumeRewindSecs(Option<u32>),
+    NextEpisode(Option<NextEpisode>),
+    /// Show the advanced settings all the time (global only).
+    ShowAdvanced(Option<bool>),
+    EpisodeOrder(Option<EpisodeSortOrder>),
 }
 
 impl SettingChange {
@@ -102,6 +177,7 @@ impl SettingChange {
                 v.is_none_or(|n| SKIP_SECS_RANGE.contains(&n))
             }
             Self::ResumeRewindSecs(v) => v.is_none_or(|n| REWIND_SECS_RANGE.contains(&n)),
+            Self::NextEpisode(_) | Self::ShowAdvanced(_) | Self::EpisodeOrder(_) => true,
         }
     }
 }
@@ -119,6 +195,15 @@ impl Settings {
             if let Some(value) = value {
                 map.insert(key.to_string(), value.into());
             }
+        }
+        if let Some(next) = self.next_episode {
+            map.insert("next_episode".to_string(), next.key().into());
+        }
+        if let Some(show) = self.show_advanced {
+            map.insert("show_advanced".to_string(), show.into());
+        }
+        if let Some(order) = self.episode_order {
+            map.insert("episode_order".to_string(), order_key(order).into());
         }
         serde_json::Value::Object(map).to_string()
     }
@@ -141,6 +226,17 @@ impl Settings {
             skip_forward_secs: secs("skip_forward_secs", &SKIP_SECS_RANGE),
             skip_back_secs: secs("skip_back_secs", &SKIP_SECS_RANGE),
             resume_rewind_secs: secs("resume_rewind_secs", &REWIND_SECS_RANGE),
+            next_episode: map
+                .get("next_episode")
+                .and_then(serde_json::Value::as_str)
+                .and_then(NextEpisode::from_key),
+            show_advanced: map
+                .get("show_advanced")
+                .and_then(serde_json::Value::as_bool),
+            episode_order: map
+                .get("episode_order")
+                .and_then(serde_json::Value::as_str)
+                .and_then(order_from_key),
             unknown: map
                 .iter()
                 .filter(|(key, _)| !KNOWN_KEYS.contains(&key.as_str()))
@@ -149,11 +245,34 @@ impl Settings {
         })
     }
 
-    fn apply(&mut self, change: SettingChange) {
+    /// The changes that turn `saved` into `self`, one for each setting that differs: what a level
+    /// saved from an editor writes. `show_advanced` is left out: it is a preference of the global
+    /// level, which no editor edits.
+    pub(crate) fn changes_from(&self, saved: &Settings) -> Vec<SettingChange> {
+        let mut changes = Vec::new();
+        if self.skip_forward_secs != saved.skip_forward_secs {
+            changes.push(SettingChange::SkipForwardSecs(self.skip_forward_secs));
+        }
+        if self.skip_back_secs != saved.skip_back_secs {
+            changes.push(SettingChange::SkipBackSecs(self.skip_back_secs));
+        }
+        if self.resume_rewind_secs != saved.resume_rewind_secs {
+            changes.push(SettingChange::ResumeRewindSecs(self.resume_rewind_secs));
+        }
+        if self.next_episode != saved.next_episode {
+            changes.push(SettingChange::NextEpisode(self.next_episode));
+        }
+        changes
+    }
+
+    pub(crate) fn apply(&mut self, change: SettingChange) {
         match change {
             SettingChange::SkipForwardSecs(v) => self.skip_forward_secs = v,
             SettingChange::SkipBackSecs(v) => self.skip_back_secs = v,
             SettingChange::ResumeRewindSecs(v) => self.resume_rewind_secs = v,
+            SettingChange::NextEpisode(v) => self.next_episode = v,
+            SettingChange::ShowAdvanced(v) => self.show_advanced = v,
+            SettingChange::EpisodeOrder(v) => self.episode_order = v,
         }
     }
 }
@@ -167,6 +286,8 @@ pub struct ResolvedSettings {
     pub skip_forward_secs: u32,
     pub skip_back_secs: u32,
     pub resume_rewind_secs: u32,
+    pub next_episode: NextEpisode,
+    pub episode_order: EpisodeSortOrder,
 }
 
 impl Default for ResolvedSettings {
@@ -175,6 +296,8 @@ impl Default for ResolvedSettings {
             skip_forward_secs: SKIP_FORWARD_SECS,
             skip_back_secs: SKIP_BACKWARD_SECS,
             resume_rewind_secs: RESUME_REWIND_SECS,
+            next_episode: NextEpisode::default(),
+            episode_order: EpisodeSortOrder::default(),
         }
     }
 }
@@ -198,6 +321,16 @@ pub fn resolve<'a>(layers: impl IntoIterator<Item = &'a Settings> + Clone) -> Re
         skip_forward_secs: first(|s| s.skip_forward_secs, defaults.skip_forward_secs),
         skip_back_secs: first(|s| s.skip_back_secs, defaults.skip_back_secs),
         resume_rewind_secs: first(|s| s.resume_rewind_secs, defaults.resume_rewind_secs),
+        next_episode: layers
+            .clone()
+            .into_iter()
+            .find_map(|s| s.next_episode)
+            .unwrap_or(defaults.next_episode),
+        episode_order: layers
+            .clone()
+            .into_iter()
+            .find_map(|s| s.episode_order)
+            .unwrap_or(defaults.episode_order),
     }
 }
 
@@ -205,22 +338,107 @@ pub fn resolve<'a>(layers: impl IntoIterator<Item = &'a Settings> + Clone) -> Re
 /// setting, `value` is what is in effect there, and `reset_value` is what it would be if
 /// reset: what the level above gives (`inherited`), which for the global level is the app
 /// default.
-pub(crate) fn settings_view(level: &Settings, inherited: &ResolvedSettings) -> SettingsView {
-    let value = |set: Option<u32>, reset_value: u32| SettingValue {
+pub(crate) fn settings_view(
+    level: &Settings,
+    inherited: &ResolvedSettings,
+    page: PageLevel,
+) -> SettingsView {
+    let value = |kind: SettingKind, set: Option<u32>, reset_value: u32| SettingValue {
         value: set.unwrap_or(reset_value),
         reset_value,
         is_set: set.is_some(),
+        advanced: is_advanced(page, kind),
     };
     SettingsView {
-        skip_forward_secs: value(level.skip_forward_secs, inherited.skip_forward_secs),
-        skip_back_secs: value(level.skip_back_secs, inherited.skip_back_secs),
-        resume_rewind_secs: value(level.resume_rewind_secs, inherited.resume_rewind_secs),
+        skip_forward_secs: value(
+            SettingKind::SkipForward,
+            level.skip_forward_secs,
+            inherited.skip_forward_secs,
+        ),
+        skip_back_secs: value(
+            SettingKind::SkipBack,
+            level.skip_back_secs,
+            inherited.skip_back_secs,
+        ),
+        resume_rewind_secs: value(
+            SettingKind::ResumeRewind,
+            level.resume_rewind_secs,
+            inherited.resume_rewind_secs,
+        ),
+        next_episode: NextEpisodeSettingView {
+            advanced: is_advanced(page, SettingKind::NextEpisode),
+            value: level.next_episode.unwrap_or(inherited.next_episode),
+            reset_value: inherited.next_episode,
+            is_set: level.next_episode.is_some(),
+        },
+        episode_order: EpisodeOrderSettingView {
+            advanced: is_advanced(page, SettingKind::EpisodeOrder),
+            value: level.episode_order.unwrap_or(inherited.episode_order),
+            reset_value: inherited.episode_order,
+            is_set: level.episode_order.is_some(),
+        },
     }
+}
+
+/// The order a show's episodes are listed and played in: its own setting, else the global one,
+/// else newest first (ADR-0028).
+pub(crate) fn episode_order_for(model: &Model, subscription_id: &str) -> EpisodeSortOrder {
+    resolve(
+        model
+            .subscription_settings
+            .get(subscription_id)
+            .into_iter()
+            .chain([&model.global_settings]),
+    )
+    .episode_order
+}
+
+/// Whether the advanced settings are shown all the time: the listener's permanent opt-in, kept in
+/// the global settings. Off until it is set (US-0176).
+pub(crate) fn show_advanced(model: &Model) -> bool {
+    model.global_settings.show_advanced == Some(true)
+}
+
+/// The settings pages there are, by the level each edits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PageLevel {
+    Global,
+    Subscription,
+    Playlist,
+}
+
+/// The settings a page can show, as the Advanced declaration names them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SettingKind {
+    SkipForward,
+    SkipBack,
+    ResumeRewind,
+    NextEpisode,
+    EpisodeOrder,
+}
+
+/// Whether a setting is behind the **Advanced** switch on the page for `page` (US-0233). It
+/// depends on what is being edited: the skip and rewind settings are the everyday playback
+/// settings on the global page and a show's, where they are shown, but on a playlist they are the
+/// less common override (a playlist's episodes otherwise follow their own show), so they sit
+/// behind the switch there. Next episode belongs to the playlist and is always shown.
+pub(crate) fn is_advanced(page: PageLevel, setting: SettingKind) -> bool {
+    matches!(
+        (page, setting),
+        (
+            PageLevel::Playlist,
+            SettingKind::SkipForward | SettingKind::SkipBack | SettingKind::ResumeRewind
+        )
+    )
 }
 
 /// The global settings page: a reset gives the app default.
 pub(crate) fn global_view(model: &Model) -> SettingsView {
-    settings_view(&model.global_settings, &ResolvedSettings::default())
+    settings_view(
+        &model.global_settings,
+        &ResolvedSettings::default(),
+        PageLevel::Global,
+    )
 }
 
 /// One subscription's settings page: a reset gives the global value, so that is what an unset
@@ -231,7 +449,11 @@ pub(crate) fn subscription_view(model: &Model, subscription_id: &str) -> Setting
         .subscription_settings
         .get(subscription_id)
         .unwrap_or(&none);
-    settings_view(level, &resolve([&model.global_settings]))
+    settings_view(
+        level,
+        &resolve([&model.global_settings]),
+        PageLevel::Subscription,
+    )
 }
 
 /// Asks the shell for every saved settings document, at launch; the answer is
@@ -262,14 +484,20 @@ fn level_mut<'a>(model: &'a mut Model, scope: &SettingsScope) -> &'a mut Setting
         SettingsScope::Subscription(id) => {
             model.subscription_settings.entry(id.clone()).or_default()
         }
+        SettingsScope::Playlist(id) => model.playlist_settings.entry(id.clone()).or_default(),
     }
 }
 
 /// Asks the shell to store one level's settings as they are now.
 fn save(model: &mut Model, scope: SettingsScope) -> Cmd {
     let json = level_mut(model, &scope).to_json();
-    Command::request_from_shell(StorageOperation::SaveSettings { scope, json })
-        .then_send(|r| Event::SettingsSaved(Box::new(r)))
+    let answered = scope.clone();
+    Command::request_from_shell(StorageOperation::SaveSettings { scope, json }).then_send(
+        move |result| Event::SettingsSaved {
+            scope: answered.clone(),
+            result: Box::new(result),
+        },
+    )
 }
 
 /// The saved settings arrived at launch. Nothing saved, a failed read or a document that
@@ -304,6 +532,11 @@ pub(crate) fn on_loaded(model: &mut Model, result: StorageResult) -> Cmd {
             touched.push(scope);
         }
     }
+    // An editor that opened before they were read takes them now, with any change made before
+    // they arrived already in them.
+    crate::playlist_editor::on_settings_loaded(model);
+    // What was read may change the settings of an episode restored before it arrived.
+    refresh_active(model);
     let mut cmd = render();
     for scope in touched {
         cmd = cmd.and(save(model, scope));
@@ -320,24 +553,128 @@ pub(crate) fn on_loaded(model: &mut Model, result: StorageResult) -> Cmd {
 /// removed would create a document for it. Nothing sends that today (there is no unsubscribe);
 /// see "Effect on settings" in `subscription-unsubscribe`.
 pub(crate) fn set(model: &mut Model, scope: SettingsScope, change: SettingChange) -> Cmd {
-    // A value outside what the setting accepts is ignored: nothing changes, is queued or is
-    // saved, so a saved value and a live one follow the same rule (it would be dropped as bad
-    // on the next launch otherwise).
-    if !change.is_valid() {
+    set_many(model, scope, vec![change])
+}
+
+/// Several settings changed at one level together (an editor saving the playlist's settings):
+/// each valid one takes effect at once and the level is saved once.
+pub(crate) fn set_many(
+    model: &mut Model,
+    scope: SettingsScope,
+    changes: Vec<SettingChange>,
+) -> Cmd {
+    let valid: Vec<SettingChange> = changes.into_iter().filter(|c| c.is_valid()).collect();
+    if valid.is_empty() {
         return Command::done();
     }
-    level_mut(model, &scope).apply(change);
+    for change in &valid {
+        level_mut(model, &scope).apply(*change);
+    }
+    refresh_active(model);
     if !model.settings_loaded {
-        model.pending_settings.push((scope, change));
+        model
+            .pending_settings
+            .extend(valid.into_iter().map(|change| (scope.clone(), change)));
         return render();
     }
     save(model, scope).and(render())
 }
 
-/// The settings write resolved. A failure leaves the change in effect for this run but
-/// unsaved, so it is lost at the next launch; nothing tells the user yet.
-pub(crate) fn on_saved(_result: StorageResult) -> Cmd {
-    Command::done()
+/// The settings in effect for an episode played by `route`, most local first: each playlist on
+/// the route from the one playback started from down to the one the episode came through, then the
+/// episode's own show, then the global level (ADR-0044). A playlist that has set nothing, one that
+/// is gone, and a queue step contribute nothing, so an unset value falls through to the next level.
+pub(crate) fn resolve_for_route(
+    model: &Model,
+    subscription_id: &str,
+    route: &PlaybackRoute,
+) -> ResolvedSettings {
+    let playlists = route.origin().iter().filter_map(|step| match step {
+        RouteStep::Playlist { playlist_id, .. } => model.playlist_settings.get(playlist_id),
+        RouteStep::Queue => None,
+    });
+    resolve(
+        playlists
+            .chain(model.subscription_settings.get(subscription_id))
+            .chain([&model.global_settings]),
+    )
+}
+
+/// Whether every step of `route` still exists: its playlist, and the source entry the episode
+/// came through. Before the playlists have been read it is not known to be gone, so it counts as
+/// there.
+pub(crate) fn route_intact(model: &Model, route: &PlaybackRoute) -> bool {
+    route.origin().iter().all(|step| match step {
+        RouteStep::Playlist {
+            playlist_id,
+            entry_id,
+        } => {
+            !model.playlists_loaded
+                || find_playlist(model, playlist_id)
+                    .is_some_and(|p| p.sources.iter().any(|e| e.id == *entry_id))
+        }
+        RouteStep::Queue => true,
+    })
+}
+
+/// Resolves the playing episode's settings again, after a setting changed. The values are taken
+/// when an episode starts and kept with it; one that is edited at a level on its route applies
+/// at once, but only while every step of the route still exists. With a playlist or a source gone
+/// the episode keeps the values it has until it ends, because the one resolved copy cannot be
+/// worked out again (ADR-0044).
+pub(crate) fn refresh_active(model: &mut Model) {
+    let Some(active) = model.active_playback.as_ref() else {
+        return;
+    };
+    if !route_intact(model, &active.route) {
+        return;
+    }
+    let resolved = resolve_for_route(model, &active.episode.subscription_id, &active.route);
+    if let Some(active) = model.active_playback.as_mut() {
+        active.settings = resolved;
+    }
+}
+
+/// What the user is told while a settings write has failed (US-0236). The change is in effect for
+/// this run, so it says what that means: it may be gone the next time the app opens.
+pub const COULDNT_SAVE: &str =
+    "A setting couldn't be saved. It works for now, but may revert the next time you open the app.";
+
+/// The settings write for `scope` resolved. A failure leaves the change in effect for this run but
+/// unsaved, and the user is told (`save_error`); a later write of the same level that works
+/// clears it, because a level is saved whole and so carries every change made to it since.
+pub(crate) fn on_saved(model: &mut Model, scope: &SettingsScope, result: &StorageResult) -> Cmd {
+    if matches!(result, StorageResult::Error(_)) {
+        if !model.settings_save_failed.contains(scope) {
+            model.settings_save_failed.push(scope.clone());
+        }
+    } else {
+        model.settings_save_failed.retain(|s| s != scope);
+    }
+    render()
+}
+
+/// The user asked to try again: every level whose write failed is written again, as it is now.
+/// Each answer clears or keeps its own notice.
+pub(crate) fn retry_failed_saves(model: &mut Model) -> Cmd {
+    let failed = model.settings_save_failed.clone();
+    let mut cmd = Command::done();
+    for scope in failed {
+        cmd = cmd.and(save(model, scope));
+    }
+    cmd
+}
+
+/// The notice for the shell, in words ready to show, while any settings write has failed.
+pub(crate) fn save_error(model: &Model) -> Option<String> {
+    (!model.settings_save_failed.is_empty()).then(|| COULDNT_SAVE.to_string())
+}
+
+/// A playlist was deleted: its settings document went with it, so a failed write of it is moot.
+pub(crate) fn forget_playlist(model: &mut Model, playlist_id: &str) {
+    model
+        .settings_save_failed
+        .retain(|s| !matches!(s, SettingsScope::Playlist(id) if id == playlist_id));
 }
 
 #[cfg(test)]
@@ -773,19 +1110,28 @@ mod tests {
     }
 
     #[test]
-    fn the_settings_write_resolving_does_nothing_more() {
+    fn a_settings_write_that_works_changes_nothing_the_user_sees() {
         let mut model = Model::default();
-        for result in [StorageResult::Success, StorageResult::Error("full".into())] {
-            let effects = send(&mut model, Event::SettingsSaved(Box::new(result)));
-            assert!(effects.is_empty());
-        }
+        let effects = send(
+            &mut model,
+            Event::SettingsSaved {
+                scope: SettingsScope::Global,
+                result: Box::new(StorageResult::Success),
+            },
+        );
+        assert!(storage_ops(&effects).is_empty());
+        assert!(save_error(&model).is_none());
     }
 
     // -- The settings page --
 
     #[test]
     fn nothing_set_shows_every_setting_at_its_app_default() {
-        let view = settings_view(&Settings::default(), &ResolvedSettings::default());
+        let view = settings_view(
+            &Settings::default(),
+            &ResolvedSettings::default(),
+            PageLevel::Global,
+        );
         let defaults = ResolvedSettings::default();
         for (shown, default) in [
             (view.skip_forward_secs, defaults.skip_forward_secs),
@@ -797,7 +1143,8 @@ mod tests {
                 SettingValue {
                     value: default,
                     reset_value: default,
-                    is_set: false
+                    is_set: false,
+                    advanced: false
                 }
             );
         }
@@ -805,13 +1152,18 @@ mod tests {
 
     #[test]
     fn a_set_value_shows_as_set_and_remembers_what_a_reset_would_give() {
-        let view = settings_view(&skip_forward(60), &ResolvedSettings::default());
+        let view = settings_view(
+            &skip_forward(60),
+            &ResolvedSettings::default(),
+            PageLevel::Global,
+        );
         assert_eq!(
             view.skip_forward_secs,
             SettingValue {
                 value: 60,
                 reset_value: ResolvedSettings::default().skip_forward_secs,
-                is_set: true
+                is_set: true,
+                advanced: false
             }
         );
         assert!(!view.skip_back_secs.is_set);
@@ -820,7 +1172,11 @@ mod tests {
     #[test]
     fn a_value_set_to_the_default_still_counts_as_set() {
         let default = ResolvedSettings::default().skip_forward_secs;
-        let view = settings_view(&skip_forward(default), &ResolvedSettings::default());
+        let view = settings_view(
+            &skip_forward(default),
+            &ResolvedSettings::default(),
+            PageLevel::Global,
+        );
         assert!(view.skip_forward_secs.is_set);
     }
 
@@ -999,7 +1355,8 @@ mod tests {
             SettingValue {
                 value: 45,
                 reset_value: 45,
-                is_set: false
+                is_set: false,
+                advanced: false
             }
         );
         // Not set anywhere: the app default.
@@ -1020,7 +1377,8 @@ mod tests {
             SettingValue {
                 value: 60,
                 reset_value: 45,
-                is_set: true
+                is_set: true,
+                advanced: false
             }
         );
         // Another subscription is unaffected.
@@ -1094,7 +1452,8 @@ mod tests {
             SettingValue {
                 value: 5,
                 reset_value: 5,
-                is_set: false
+                is_set: false,
+                advanced: false
             }
         );
     }
@@ -1378,5 +1737,707 @@ mod tests {
         assert_eq!(model.global_settings.skip_forward_secs, None);
         assert_eq!(model.global_settings.skip_back_secs, Some(3600));
         assert_eq!(model.global_settings.resume_rewind_secs, Some(600));
+    }
+
+    // --- Next episode, the playlist level's one setting so far ---
+
+    #[test]
+    fn next_episode_is_saved_by_name_and_read_back() {
+        let mut level = Settings::default();
+        level.apply(SettingChange::NextEpisode(Some(NextEpisode::FromTheTop)));
+        let saved: serde_json::Value =
+            serde_json::from_str(&level.to_json()).expect("to_json writes valid JSON");
+        assert_eq!(saved, serde_json::json!({ "next_episode": "from_the_top" }));
+        assert_eq!(parsed(&level.to_json()), level);
+
+        level.apply(SettingChange::NextEpisode(Some(NextEpisode::PlayNext)));
+        assert_eq!(
+            parsed(&level.to_json()).next_episode,
+            Some(NextEpisode::PlayNext)
+        );
+        // Reset removes the key.
+        level.apply(SettingChange::NextEpisode(None));
+        assert_eq!(level.to_json(), "{}");
+    }
+
+    #[test]
+    fn a_bad_next_episode_is_unset_and_the_other_keys_are_kept() {
+        let level = parsed(r#"{"next_episode": "sideways", "skip_back_secs": 20}"#);
+        assert_eq!(level.next_episode, None);
+        assert_eq!(level.skip_back_secs, Some(20));
+        assert_eq!(parsed(r#"{"next_episode": 3}"#).next_episode, None);
+    }
+
+    #[test]
+    fn the_playlist_value_wins_over_the_global_one_and_play_next_is_the_default() {
+        let from_the_top = Settings {
+            next_episode: Some(NextEpisode::FromTheTop),
+            ..Settings::default()
+        };
+        let play_next = Settings {
+            next_episode: Some(NextEpisode::PlayNext),
+            ..Settings::default()
+        };
+        let none = Settings::default();
+        assert_eq!(resolve([&none]).next_episode, NextEpisode::PlayNext);
+        assert_eq!(
+            resolve([&none, &from_the_top]).next_episode,
+            NextEpisode::FromTheTop
+        );
+        assert_eq!(
+            resolve([&play_next, &from_the_top]).next_episode,
+            NextEpisode::PlayNext
+        );
+        assert_eq!(
+            resolve([&from_the_top, &play_next]).next_episode,
+            NextEpisode::FromTheTop
+        );
+    }
+
+    #[test]
+    fn a_playlists_setting_is_a_document_of_its_own_level() {
+        let mut model = Model::default();
+        let _ = set(
+            &mut model,
+            SettingsScope::Playlist("p".into()),
+            SettingChange::NextEpisode(Some(NextEpisode::FromTheTop)),
+        );
+        assert_eq!(
+            model.playlist_settings["p"].next_episode,
+            Some(NextEpisode::FromTheTop)
+        );
+        assert!(model.global_settings.next_episode.is_none());
+        // Saved documents at launch fill the level back in.
+        let mut fresh = Model::default();
+        let _ = on_loaded(
+            &mut fresh,
+            StorageResult::AllSettings(vec![SavedSettings {
+                scope: SettingsScope::Playlist("p".into()),
+                json: r#"{"next_episode":"from_the_top"}"#.into(),
+            }]),
+        );
+        assert_eq!(
+            fresh.playlist_settings["p"].next_episode,
+            Some(NextEpisode::FromTheTop)
+        );
+    }
+
+    // --- Resolving along a route (ADR-0044) ---
+
+    use crate::domain::{Playlist, PlaylistSource, PlaylistSourceEntry};
+
+    fn skip(secs: u32) -> Settings {
+        Settings {
+            skip_forward_secs: Some(secs),
+            ..Settings::default()
+        }
+    }
+
+    /// A includes B, and B has show s. Returns the model and the route of an episode of s played
+    /// from A (through A's entry for B and B's entry for s).
+    fn a_includes_b() -> (Model, PlaybackRoute) {
+        let b_entry = PlaylistSourceEntry::new(PlaylistSource::Subscription { id: "s".into() });
+        let a_entry = PlaylistSourceEntry::new(PlaylistSource::Playlist { id: "b".into() });
+        let route = PlaybackRoute::from_playlist_steps([
+            ("a".to_string(), a_entry.id.clone()),
+            ("b".to_string(), b_entry.id.clone()),
+        ]);
+        let model = Model {
+            playlists: vec![
+                Playlist {
+                    id: "a".into(),
+                    name: "A".into(),
+                    sources: vec![a_entry],
+                    rules: vec![],
+                },
+                Playlist {
+                    id: "b".into(),
+                    name: "B".into(),
+                    sources: vec![b_entry],
+                    rules: vec![],
+                },
+            ],
+            playlists_loaded: true,
+            ..Model::default()
+        };
+        (model, route)
+    }
+
+    fn forward(model: &Model, route: &PlaybackRoute) -> u32 {
+        resolve_for_route(model, "s", route).skip_forward_secs
+    }
+
+    #[test]
+    fn the_playlist_playback_started_from_is_the_most_local() {
+        let (mut model, route) = a_includes_b();
+        model.playlist_settings.insert("a".into(), skip(60));
+        model.playlist_settings.insert("b".into(), skip(20));
+        // From A, A's 60 wins over B's 20.
+        assert_eq!(forward(&model, &route), 60);
+        // From B, the route is only B's step, so B's 20.
+        let from_b = PlaybackRoute::from_playlist_steps([("b".to_string(), {
+            model.playlists[1].sources[0].id.clone()
+        })]);
+        assert_eq!(forward(&model, &from_b), 20);
+    }
+
+    #[test]
+    fn an_unset_value_falls_through_the_route_then_the_show_then_global() {
+        let (mut model, route) = a_includes_b();
+        // A sets nothing, so B's applies.
+        model.playlist_settings.insert("b".into(), skip(20));
+        assert_eq!(forward(&model, &route), 20);
+        // Neither: the show's own.
+        model.playlist_settings.clear();
+        model.subscription_settings.insert("s".into(), skip(45));
+        assert_eq!(forward(&model, &route), 45);
+        // A playlist's value beats the show's.
+        model.playlist_settings.insert("a".into(), skip(60));
+        assert_eq!(forward(&model, &route), 60);
+        // None: global, else the app default.
+        model.playlist_settings.clear();
+        model.subscription_settings.clear();
+        model.global_settings = skip(75);
+        assert_eq!(forward(&model, &route), 75);
+        model.global_settings = Settings::default();
+        assert_eq!(forward(&model, &route), SKIP_FORWARD_SECS);
+    }
+
+    #[test]
+    fn settings_resolve_one_at_a_time_along_the_route() {
+        let (mut model, route) = a_includes_b();
+        model.playlist_settings.insert("a".into(), skip(60));
+        model.playlist_settings.insert(
+            "b".into(),
+            Settings {
+                skip_back_secs: Some(10),
+                resume_rewind_secs: Some(5),
+                ..Settings::default()
+            },
+        );
+        let resolved = resolve_for_route(&model, "s", &route);
+        assert_eq!(resolved.skip_forward_secs, 60);
+        assert_eq!(resolved.skip_back_secs, 10);
+        assert_eq!(resolved.resume_rewind_secs, 5);
+    }
+
+    #[test]
+    fn a_queue_step_and_a_missing_playlist_add_nothing() {
+        let (mut model, route) = a_includes_b();
+        model.playlist_settings.insert("a".into(), skip(60));
+        let mut steps: Vec<RouteStep> = vec![RouteStep::Queue];
+        steps.extend(route.steps().iter().cloned());
+        let queued = PlaybackRoute::try_from(steps).expect("a queue step at the head is valid");
+        assert_eq!(forward(&model, &queued), 60);
+        // A playlist that is gone has no settings: the next level up answers.
+        model.playlist_settings.remove("a");
+        model.playlist_settings.insert("b".into(), skip(20));
+        assert_eq!(forward(&model, &route), 20);
+        // No route at all (a show or the library): the show, then global.
+        model.playlist_settings.clear();
+        model.global_settings = skip(75);
+        assert_eq!(forward(&model, &PlaybackRoute::default()), 75);
+    }
+
+    #[test]
+    fn a_route_is_intact_while_every_playlist_and_entry_is_there() {
+        let (mut model, route) = a_includes_b();
+        assert!(route_intact(&model, &route));
+        assert!(route_intact(&model, &PlaybackRoute::default()));
+        // An entry removed from B.
+        model.playlists[1].sources.clear();
+        assert!(!route_intact(&model, &route));
+        // A playlist removed.
+        let (mut model, route) = a_includes_b();
+        model.playlists.remove(0);
+        assert!(!route_intact(&model, &route));
+        // Before the playlists are read nothing is known to be gone.
+        model.playlists_loaded = false;
+        assert!(route_intact(&model, &route));
+    }
+
+    // --- The Advanced switch (US-0233) ---
+
+    #[test]
+    fn which_settings_are_advanced_depends_on_the_level_being_edited() {
+        use SettingKind::{NextEpisode, ResumeRewind, SkipBack, SkipForward};
+        // On a playlist the skip and rewind overrides are behind the switch; Next episode is not.
+        for kind in [SkipForward, SkipBack, ResumeRewind] {
+            assert!(is_advanced(PageLevel::Playlist, kind));
+            // They are the everyday settings on the global page and a show's.
+            assert!(!is_advanced(PageLevel::Global, kind));
+            assert!(!is_advanced(PageLevel::Subscription, kind));
+        }
+        for page in [
+            PageLevel::Global,
+            PageLevel::Subscription,
+            PageLevel::Playlist,
+        ] {
+            assert!(!is_advanced(page, NextEpisode));
+        }
+    }
+
+    #[test]
+    fn the_pages_carry_the_declaration_for_the_shell_to_follow() {
+        let mut model = Model::default();
+        let global = global_view(&model);
+        let show = subscription_view(&model, "s");
+        for view in [&global, &show] {
+            assert!(!view.skip_forward_secs.advanced);
+            assert!(!view.skip_back_secs.advanced);
+            assert!(!view.resume_rewind_secs.advanced);
+        }
+        assert!(!SettingsView::default().skip_forward_secs.advanced);
+        // A setting being set does not change where it is: it is still advanced on a playlist.
+        model.playlist_settings.insert("p".into(), skip_forward(60));
+        let level = model.playlist_settings["p"].clone();
+        let playlist = settings_view(
+            &level,
+            &resolve([&model.global_settings]),
+            PageLevel::Playlist,
+        );
+        assert!(playlist.skip_forward_secs.advanced && playlist.skip_forward_secs.is_set);
+    }
+
+    // --- The global page: Next episode, and the permanent Advanced opt-in ---
+
+    #[test]
+    fn the_global_page_has_a_next_episode_choice_that_follows_the_app_default() {
+        let mut model = Model::default();
+        let view = global_view(&model);
+        assert_eq!(view.next_episode.value, NextEpisode::PlayNext);
+        assert_eq!(view.next_episode.reset_value, NextEpisode::PlayNext);
+        assert!(!view.next_episode.is_set && !view.next_episode.advanced);
+
+        let _ = set(
+            &mut model,
+            SettingsScope::Global,
+            SettingChange::NextEpisode(Some(NextEpisode::FromTheTop)),
+        );
+        let view = global_view(&model);
+        assert_eq!(view.next_episode.value, NextEpisode::FromTheTop);
+        assert!(view.next_episode.is_set);
+        // A reset gives the app default.
+        let _ = set(
+            &mut model,
+            SettingsScope::Global,
+            SettingChange::NextEpisode(None),
+        );
+        assert!(!global_view(&model).next_episode.is_set);
+        assert_eq!(
+            global_view(&model).next_episode.value,
+            NextEpisode::PlayNext
+        );
+    }
+
+    #[test]
+    fn a_show_page_shows_the_global_next_episode_it_follows() {
+        let mut model = Model::default();
+        model.global_settings.next_episode = Some(NextEpisode::FromTheTop);
+        let view = subscription_view(&model, "s");
+        assert_eq!(view.next_episode.value, NextEpisode::FromTheTop);
+        assert_eq!(view.next_episode.reset_value, NextEpisode::FromTheTop);
+        assert!(!view.next_episode.is_set);
+    }
+
+    #[test]
+    fn showing_advanced_settings_all_the_time_is_a_saved_preference_that_starts_off() {
+        let mut model = Model::default();
+        assert!(!show_advanced(&model));
+        let _ = set(
+            &mut model,
+            SettingsScope::Global,
+            SettingChange::ShowAdvanced(Some(true)),
+        );
+        assert!(show_advanced(&model));
+        // It is saved in the global document, by name, and read back.
+        let saved = model.global_settings.to_json();
+        let value: serde_json::Value = serde_json::from_str(&saved).expect("valid JSON");
+        assert_eq!(value, serde_json::json!({ "show_advanced": true }));
+        assert_eq!(parsed(&saved).show_advanced, Some(true));
+        // Turning it off by reset, or by choosing off, shows them behind the switch again.
+        let _ = set(
+            &mut model,
+            SettingsScope::Global,
+            SettingChange::ShowAdvanced(Some(false)),
+        );
+        assert!(!show_advanced(&model));
+        let _ = set(
+            &mut model,
+            SettingsScope::Global,
+            SettingChange::ShowAdvanced(None),
+        );
+        assert_eq!(model.global_settings.to_json(), "{}");
+    }
+
+    #[test]
+    fn only_the_global_level_decides_whether_advanced_settings_are_always_shown() {
+        let mut model = Model::default();
+        // A playlist or show document that somehow names the key does not turn it on.
+        model.playlist_settings.insert(
+            "p".into(),
+            Settings {
+                show_advanced: Some(true),
+                ..Settings::default()
+            },
+        );
+        assert!(!show_advanced(&model));
+        // A bad value is read as unset, and the other keys are kept.
+        let level = parsed(r#"{"show_advanced": "yes", "skip_back_secs": 20}"#);
+        assert_eq!(level.show_advanced, None);
+        assert_eq!(level.skip_back_secs, Some(20));
+    }
+
+    #[test]
+    fn the_view_model_carries_the_preference_for_every_page_to_follow() {
+        use crux_core::App;
+        let mut model = Model::default();
+        assert!(!crate::Pollux.view(&model).show_advanced);
+        let _ = crate::Pollux
+            .update(
+                crate::Event::SetGlobalSetting(SettingChange::ShowAdvanced(Some(true))),
+                &mut model,
+            )
+            .effects()
+            .count();
+        assert!(crate::Pollux.view(&model).show_advanced);
+    }
+
+    // --- A settings write that fails (US-0236) ---
+
+    fn write_answered(scope: SettingsScope, result: StorageResult) -> Event {
+        Event::SettingsSaved {
+            scope,
+            result: Box::new(result),
+        }
+    }
+
+    fn failed() -> StorageResult {
+        StorageResult::Error("disk full".into())
+    }
+
+    fn ready_model() -> Model {
+        Model {
+            settings_loaded: true,
+            ..Model::default()
+        }
+    }
+
+    fn save_ops(effects: &[Effect]) -> Vec<(SettingsScope, String)> {
+        storage_ops(effects)
+            .into_iter()
+            .filter_map(|op| match op {
+                StorageOperation::SaveSettings { scope, json } => Some((scope, json)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_failed_write_tells_the_user_and_the_change_stays_in_effect() {
+        let mut model = ready_model();
+        send(
+            &mut model,
+            Event::SetGlobalSetting(SettingChange::SkipForwardSecs(Some(60))),
+        );
+        assert!(
+            save_error(&model).is_none(),
+            "nothing is wrong until it fails"
+        );
+
+        send(&mut model, write_answered(SettingsScope::Global, failed()));
+        assert_eq!(save_error(&model).as_deref(), Some(COULDNT_SAVE));
+        // The change is still what the app uses, and what the page shows.
+        assert_eq!(global_view(&model).skip_forward_secs.value, 60);
+        assert_eq!(resolve([&model.global_settings]).skip_forward_secs, 60);
+    }
+
+    #[test]
+    fn a_failed_write_of_the_show_pages_sort_tells_the_user_and_the_order_stays() {
+        use crate::domain::{EpisodeSortOrder, Subscription};
+        let mut model = ready_model();
+        model.selected_subscription = Some(Subscription {
+            id: "a".into(),
+            feed_url: "https://example.com/a.rss".into(),
+            title: "A".into(),
+            artwork_url: None,
+            description: None,
+            last_refreshed: None,
+            created_at: 0,
+            etag: None,
+            last_modified: None,
+            last_refresh_error: None,
+            retry_after_until: None,
+        });
+        send(
+            &mut model,
+            Event::SetEpisodeSort(EpisodeSortOrder::PubDateAsc),
+        );
+        send(
+            &mut model,
+            write_answered(SettingsScope::Subscription("a".into()), failed()),
+        );
+        // The page that made the change is still the one open, and it is told.
+        assert_eq!(save_error(&model).as_deref(), Some(COULDNT_SAVE));
+        assert_eq!(episode_order_for(&model, "a"), EpisodeSortOrder::PubDateAsc);
+    }
+
+    #[test]
+    fn the_view_model_carries_the_notice() {
+        use crux_core::App;
+        let mut model = ready_model();
+        assert!(crate::Pollux.view(&model).settings_save_error.is_none());
+        send(&mut model, write_answered(SettingsScope::Global, failed()));
+        assert_eq!(
+            crate::Pollux.view(&model).settings_save_error.as_deref(),
+            Some(COULDNT_SAVE)
+        );
+    }
+
+    #[test]
+    fn a_later_write_of_the_same_level_that_works_clears_it_and_other_levels_are_left() {
+        let mut model = ready_model();
+        let show = SettingsScope::Subscription("s".into());
+        send(&mut model, write_answered(SettingsScope::Global, failed()));
+        send(&mut model, write_answered(show.clone(), failed()));
+        // Failing twice is one notice, not two.
+        send(&mut model, write_answered(show.clone(), failed()));
+        assert_eq!(model.settings_save_failed.len(), 2);
+
+        send(
+            &mut model,
+            write_answered(SettingsScope::Global, StorageResult::Success),
+        );
+        assert!(
+            save_error(&model).is_some(),
+            "the show's is still not saved"
+        );
+        send(&mut model, write_answered(show, StorageResult::Success));
+        assert!(save_error(&model).is_none());
+    }
+
+    #[test]
+    fn another_change_after_a_failure_saves_the_whole_level_again() {
+        let mut model = ready_model();
+        send(
+            &mut model,
+            Event::SetGlobalSetting(SettingChange::SkipForwardSecs(Some(60))),
+        );
+        send(&mut model, write_answered(SettingsScope::Global, failed()));
+        // The next change writes the level whole, so it carries the first one too.
+        let effects = send(
+            &mut model,
+            Event::SetGlobalSetting(SettingChange::SkipBackSecs(Some(10))),
+        );
+        let writes = save_ops(&effects);
+        assert_eq!(writes.len(), 1);
+        let json: serde_json::Value = serde_json::from_str(&writes[0].1).expect("valid JSON");
+        assert_eq!(
+            json,
+            serde_json::json!({ "skip_forward_secs": 60, "skip_back_secs": 10 })
+        );
+        send(
+            &mut model,
+            write_answered(SettingsScope::Global, StorageResult::Success),
+        );
+        assert!(save_error(&model).is_none());
+    }
+
+    #[test]
+    fn trying_again_writes_only_the_failed_levels_as_they_are_now() {
+        let mut model = ready_model();
+        let show = SettingsScope::Subscription("s".into());
+        send(
+            &mut model,
+            Event::SetGlobalSetting(SettingChange::SkipForwardSecs(Some(60))),
+        );
+        send(
+            &mut model,
+            Event::SetSubscriptionSetting {
+                subscription_id: "s".into(),
+                change: SettingChange::SkipBackSecs(Some(10)),
+            },
+        );
+        // Only the global write fails.
+        send(&mut model, write_answered(SettingsScope::Global, failed()));
+        send(&mut model, write_answered(show, StorageResult::Success));
+
+        let effects = send(&mut model, Event::RetrySettingsSave);
+        let writes = save_ops(&effects);
+        assert_eq!(
+            writes.len(),
+            1,
+            "the show's level was saved and is left alone"
+        );
+        assert_eq!(writes[0].0, SettingsScope::Global);
+        assert_eq!(writes[0].1, r#"{"skip_forward_secs":60}"#);
+        // The notice stays until the retry is answered, and clears when it works.
+        assert!(save_error(&model).is_some());
+        send(
+            &mut model,
+            write_answered(SettingsScope::Global, StorageResult::Success),
+        );
+        assert!(save_error(&model).is_none());
+        // With nothing failed, trying again writes nothing.
+        assert!(save_ops(&send(&mut model, Event::RetrySettingsSave)).is_empty());
+    }
+
+    #[test]
+    fn a_retry_that_fails_again_keeps_the_notice() {
+        let mut model = ready_model();
+        send(
+            &mut model,
+            Event::SetGlobalSetting(SettingChange::SkipForwardSecs(Some(60))),
+        );
+        send(&mut model, write_answered(SettingsScope::Global, failed()));
+        send(&mut model, Event::RetrySettingsSave);
+        send(&mut model, write_answered(SettingsScope::Global, failed()));
+        assert!(save_error(&model).is_some());
+        assert_eq!(model.settings_save_failed.len(), 1);
+    }
+
+    #[test]
+    fn a_playlist_that_is_deleted_takes_its_failed_write_with_it() {
+        let mut model = ready_model();
+        let playlist = SettingsScope::Playlist("p".into());
+        send(&mut model, write_answered(playlist, failed()));
+        assert!(save_error(&model).is_some());
+        forget_playlist(&mut model, "p");
+        assert!(save_error(&model).is_none());
+        // Another playlist's failure is not forgotten.
+        send(
+            &mut model,
+            write_answered(SettingsScope::Playlist("q".into()), failed()),
+        );
+        forget_playlist(&mut model, "p");
+        assert!(save_error(&model).is_some());
+    }
+
+    // --- Episode order (ADR-0028) ---
+
+    #[test]
+    fn episode_order_is_saved_by_name_and_a_bad_value_is_unset() {
+        for (order, key) in [
+            (EpisodeSortOrder::PubDateDesc, "newest_first"),
+            (EpisodeSortOrder::PubDateAsc, "oldest_first"),
+            (EpisodeSortOrder::TitleAsc, "title_a_z"),
+        ] {
+            let level = Settings {
+                episode_order: Some(order),
+                ..Settings::default()
+            };
+            let saved: serde_json::Value =
+                serde_json::from_str(&level.to_json()).expect("valid JSON");
+            assert_eq!(saved, serde_json::json!({ "episode_order": key }));
+            assert_eq!(parsed(&level.to_json()), level);
+        }
+        let level = parsed(r#"{"episode_order": "sideways", "skip_back_secs": 20}"#);
+        assert_eq!(level.episode_order, None);
+        assert_eq!(level.skip_back_secs, Some(20));
+        assert_eq!(parsed(r#"{"episode_order": 2}"#).episode_order, None);
+    }
+
+    #[test]
+    fn a_shows_order_beats_the_global_one_and_newest_first_is_the_default() {
+        let mut model = Model::default();
+        assert_eq!(
+            episode_order_for(&model, "a"),
+            EpisodeSortOrder::PubDateDesc
+        );
+        model.global_settings.episode_order = Some(EpisodeSortOrder::PubDateAsc);
+        assert_eq!(episode_order_for(&model, "a"), EpisodeSortOrder::PubDateAsc);
+        model.subscription_settings.insert(
+            "a".into(),
+            Settings {
+                episode_order: Some(EpisodeSortOrder::TitleAsc),
+                ..Settings::default()
+            },
+        );
+        assert_eq!(episode_order_for(&model, "a"), EpisodeSortOrder::TitleAsc);
+        // Another show follows the global value.
+        assert_eq!(episode_order_for(&model, "b"), EpisodeSortOrder::PubDateAsc);
+    }
+
+    #[test]
+    fn the_pages_show_the_order_in_effect_what_a_reset_gives_and_whether_it_is_set() {
+        let mut model = Model::default();
+        let global = global_view(&model).episode_order;
+        assert_eq!(global.value, EpisodeSortOrder::PubDateDesc);
+        assert_eq!(global.reset_value, EpisodeSortOrder::PubDateDesc);
+        assert!(!global.is_set && !global.advanced);
+
+        model.global_settings.episode_order = Some(EpisodeSortOrder::PubDateAsc);
+        let show = subscription_view(&model, "a").episode_order;
+        // A show that sets none follows the global value, and a reset goes back to it.
+        assert_eq!(show.value, EpisodeSortOrder::PubDateAsc);
+        assert_eq!(show.reset_value, EpisodeSortOrder::PubDateAsc);
+        assert!(!show.is_set);
+
+        let _ = set(
+            &mut model,
+            SettingsScope::Subscription("a".into()),
+            SettingChange::EpisodeOrder(Some(EpisodeSortOrder::TitleAsc)),
+        );
+        let show = subscription_view(&model, "a").episode_order;
+        assert_eq!(show.value, EpisodeSortOrder::TitleAsc);
+        assert_eq!(show.reset_value, EpisodeSortOrder::PubDateAsc);
+        assert!(show.is_set);
+    }
+
+    #[test]
+    fn the_show_pages_sort_is_the_shows_stored_order_and_each_show_has_its_own() {
+        use crate::domain::Subscription;
+        fn show(id: &str) -> Subscription {
+            Subscription {
+                id: id.into(),
+                feed_url: format!("https://example.com/{id}.rss"),
+                title: id.into(),
+                artwork_url: None,
+                description: None,
+                last_refreshed: None,
+                created_at: 0,
+                etag: None,
+                last_modified: None,
+                last_refresh_error: None,
+                retry_after_until: None,
+            }
+        }
+        let mut model = ready_model();
+        // Nothing open: the sort has nothing to apply to.
+        let effects = send(
+            &mut model,
+            Event::SetEpisodeSort(EpisodeSortOrder::TitleAsc),
+        );
+        assert!(save_ops(&effects).is_empty());
+
+        model.selected_subscription = Some(show("a"));
+        let effects = send(
+            &mut model,
+            Event::SetEpisodeSort(EpisodeSortOrder::PubDateAsc),
+        );
+        // It is saved with the show's settings, so it outlasts the screen.
+        assert_eq!(
+            save_ops(&effects),
+            vec![(
+                SettingsScope::Subscription("a".into()),
+                r#"{"episode_order":"oldest_first"}"#.to_string()
+            )]
+        );
+        assert_eq!(episode_order_for(&model, "a"), EpisodeSortOrder::PubDateAsc);
+        // Another show is not affected, and shows its own order when opened.
+        assert_eq!(
+            episode_order_for(&model, "b"),
+            EpisodeSortOrder::PubDateDesc
+        );
+        model.selected_subscription = Some(show("b"));
+        assert_eq!(
+            crate::Pollux.view(&model).subscription_detail.sort_order,
+            EpisodeSortOrder::PubDateDesc
+        );
+        model.selected_subscription = Some(show("a"));
+        assert_eq!(
+            crate::Pollux.view(&model).subscription_detail.sort_order,
+            EpisodeSortOrder::PubDateAsc
+        );
     }
 }

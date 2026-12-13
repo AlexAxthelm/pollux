@@ -9,18 +9,65 @@ struct SettingsScreen: View {
     @Environment(\.themeColors) private var themeColors
 
     var body: some View {
+        VStack(spacing: 0) {
+            SettingsSaveNotice(core: core)
+            form
+        }
+        .background(themeColors.background)
+        .navigationTitle("Settings")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var form: some View {
         Form {
             PlaybackSettingsSection(
                 settings: core.view.settings,
                 footer: "These apply to every podcast unless it has its own setting.",
                 unsetLabel: "(default)",
                 onChange: { core.update(.setGlobalSetting($0)) },
+                onNextEpisodeChange: { core.update(.setGlobalSetting(.nextEpisode($0))) },
             )
+            librarySection
+            advancedSection
         }
         .scrollContentBackground(.hidden)
-        .background(themeColors.background)
-        .navigationTitle("Settings")
-        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+extension SettingsScreen {
+    /// The library's own settings: the order a show's episodes are listed and played in, for every
+    /// show that does not set its own (ADR-0028).
+    private var librarySection: some View {
+        Section {
+            EpisodeOrderRow(
+                setting: core.view.settings.episodeOrder,
+                unsetLabel: "(default)",
+                onChange: { core.update(.setGlobalSetting(.episodeOrder($0))) },
+            )
+        } header: {
+            Text("Library")
+        } footer: {
+            Text("The order a podcast's episodes are listed and played in, unless it has its own.")
+        }
+        .listRowBackground(themeColors.secondaryBackground)
+    }
+
+    /// The permanent opt-in to the advanced settings (US-0176): on, every page that has an
+    /// Advanced switch shows what is behind it without the switch.
+    private var advancedSection: some View {
+        Section {
+            Toggle("Show advanced settings", isOn: Binding(
+                get: { core.view.showAdvanced },
+                // Off is the default, so turning it off puts it back rather than setting "off".
+                set: { core.update(.setGlobalSetting(.showAdvanced($0 ? true : nil))) },
+            ))
+            .foregroundStyle(themeColors.text)
+        } header: {
+            Text("Advanced")
+        } footer: {
+            Text("Show the advanced settings on every page, without its Advanced switch.")
+        }
+        .listRowBackground(themeColors.secondaryBackground)
     }
 }
 
@@ -35,25 +82,69 @@ struct PlaybackSettingsSection: View {
     /// where it follows the app default, and what it follows on a subscription's page.
     let unsetLabel: String
     let onChange: (SettingChange) -> Void
+    /// The Next episode choice, on a page that has one (the global page and a podcast's); `nil` leaves it out.
+    var onNextEpisodeChange: ((NextEpisode?) -> Void)?
 
     var body: some View {
         Section {
-            skipRow("Skip forward", settings.skipForwardSecs, SettingChange.skipForwardSecs)
-            skipRow("Skip back", settings.skipBackSecs, SettingChange.skipBackSecs)
-            SettingRow(
-                title: "Rewind on resume",
-                setting: settings.resumeRewindSecs,
-                presets: SettingsPresets.rewind,
-                zeroLabel: "Off",
+            PlaybackSettingsRows(
+                settings: settings,
                 unsetLabel: unsetLabel,
-                onChange: { onChange(.resumeRewindSecs($0)) },
+                resetTitle: nil,
+                onChange: onChange,
             )
+            if let onNextEpisodeChange {
+                NextEpisodeRow(
+                    setting: settings.nextEpisode,
+                    unsetLabel: unsetLabel,
+                    onChange: onNextEpisodeChange,
+                )
+            }
         } header: {
             Text("Playback")
         } footer: {
             Text(footer)
         }
         .listRowBackground(themeColors.secondaryBackground)
+    }
+}
+
+/// The three playback rows (skip forward, skip back, rewind on resume), without a section around
+/// them, so a page can put them where it likes: the settings pages in a Playback section, a
+/// playlist's editor inside its Settings disclosure. `resetTitle`, when given, is what the reset
+/// button says instead of naming the value it goes back to (a playlist has no one value to go
+/// back to: it goes back to following each source).
+struct PlaybackSettingsRows: View {
+    let settings: SettingsView
+    let unsetLabel: String
+    let resetTitle: String?
+    /// Whether the settings behind the page's Advanced switch are shown. A setting is advanced or
+    /// not as the core says for the page being edited, so a page where none is passes nothing.
+    var showAdvanced = true
+    let onChange: (SettingChange) -> Void
+
+    var body: some View {
+        if shown(settings.skipForwardSecs) {
+            skipRow("Skip forward", settings.skipForwardSecs, SettingChange.skipForwardSecs)
+        }
+        if shown(settings.skipBackSecs) {
+            skipRow("Skip back", settings.skipBackSecs, SettingChange.skipBackSecs)
+        }
+        if shown(settings.resumeRewindSecs) {
+            SettingRow(
+                title: "Rewind on resume",
+                setting: settings.resumeRewindSecs,
+                presets: SettingsPresets.rewind,
+                zeroLabel: "Off",
+                unsetLabel: unsetLabel,
+                resetTitle: resetTitle,
+                onChange: { onChange(.resumeRewindSecs($0)) },
+            )
+        }
+    }
+
+    private func shown(_ setting: SettingValue) -> Bool {
+        showAdvanced || !setting.advanced
     }
 
     private func skipRow(
@@ -67,6 +158,7 @@ struct PlaybackSettingsSection: View {
             presets: SettingsPresets.skip,
             zeroLabel: nil,
             unsetLabel: unsetLabel,
+            resetTitle: resetTitle,
             onChange: { onChange(change($0)) },
         )
     }
@@ -82,6 +174,8 @@ struct SettingRow: View {
     let presets: [UInt32]
     let zeroLabel: String?
     let unsetLabel: String
+    /// What the reset button says; `nil` names the value it goes back to ("Reset to 30s").
+    var resetTitle: String?
     let onChange: (UInt32?) -> Void
 
     var body: some View {
@@ -102,7 +196,7 @@ struct SettingRow: View {
 
     @ViewBuilder private var status: some View {
         if setting.isSet {
-            Button("Reset to \(SettingsPresets.label(setting.resetValue, zero: zeroLabel))") {
+            Button(resetTitle ?? "Reset to \(SettingsPresets.label(setting.resetValue, zero: zeroLabel))") {
                 onChange(nil)
             }
             // Borderless, or the picker claims the whole list row and swallows the tap.

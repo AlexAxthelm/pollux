@@ -11,6 +11,9 @@ struct EpisodeDetailView: View {
     @Environment(\.themeColors) private var themeColors
     let episode: EpisodeSummary
     let feedTitle: String
+    /// What the play button does when this page was opened from somewhere other than the show,
+    /// such as a playlist, so the episode plays from there. `nil` plays it from its show.
+    var playAction: (() -> Void)?
 
     /// The current version of this episode from the core, so download-state changes
     /// show up here without re-navigating. Falls back to the injected snapshot if
@@ -87,7 +90,13 @@ struct EpisodeDetailView: View {
     /// Starts playback; the transport controls live in the player (mini-player and
     /// full screen), which takes over from here.
     private var playbackControls: some View {
-        Button { core.update(.playEpisode(episode.id)) } label: {
+        Button {
+            if let playAction {
+                playAction()
+            } else {
+                core.update(.playEpisode(episode.id))
+            }
+        } label: {
             Label(playButtonTitle, systemImage: "play.fill")
                 .frame(maxWidth: .infinity)
         }

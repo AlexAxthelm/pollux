@@ -49,7 +49,10 @@ fn a_change_applies_to_the_next_skip_while_playing() {
     send(&mut model, Event::SkipForward);
     assert_eq!(active(&model).position_secs, 30);
 
-    model.global_settings.skip_forward_secs = Some(90);
+    send(
+        &mut model,
+        Event::SetGlobalSetting(crate::settings::SettingChange::SkipForwardSecs(Some(90))),
+    );
     send(&mut model, Event::SkipForward);
     assert_eq!(active(&model).position_secs, 120);
     assert_eq!(view_player(&model).skip_forward_secs, 90);

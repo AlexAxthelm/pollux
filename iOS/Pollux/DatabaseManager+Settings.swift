@@ -39,6 +39,7 @@ extension DatabaseManager {
         switch scope {
         case .global: ("global", "")
         case let .subscription(id): ("subscription", id)
+        case let .playlist(id): ("playlist", id)
         }
     }
 
@@ -47,6 +48,7 @@ extension DatabaseManager {
         switch kind {
         case "global": .global
         case "subscription": .subscription(id)
+        case "playlist": .playlist(id)
         default: nil
         }
     }

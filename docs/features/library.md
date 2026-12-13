@@ -35,6 +35,8 @@ collapsible — the list is continuous.
    title, unplayed count). These are implicitly single-feed playlists and
    behave accordingly.
 
+*As built:* the library is a list in two sections, **Playlists** (the convenience playlists and the user's, alphabetically, as compact rows: [[playlists-ui]]) and **Shows**, with a section header that stays at the top while its rows scroll beneath (the plain list style) and scrolls back to the start of the section when tapped. With no shows the Shows section says "No podcasts yet. Add your first podcast with the field below." The list appears in one go: it is "loading" until the shows and the playlists have both loaded ([[US-0241 The screen does not shift as data loads]]). The library tells the core when it appears, when a refresh finishes while it is shown, and (in the core) when a feed is saved, so the playlist rows are counted again ([[ADR-0058 The library and an open playlist are filled by reads when shown, and a playlist loads in batches]]). *Checked in the simulator with two subscribed shows:* the sections, the rows and their numbers, and that they update as shows are added and an episode downloads. *Not checked:* that the header stays pinned and the tap scrolls to the section, which needs a list long enough to scroll.
+
 ### MVP Initial State
 
 With suggestions not yet implemented, the library opens to:
