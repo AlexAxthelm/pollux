@@ -23,6 +23,8 @@ For MVP (no auto-eviction), they are deleted with the subscription.
 When eviction is implemented (see `storage-eviction.md`), these
 files will be eviction candidates.
 
+*Proposed exception:* an archive copy (a downloaded episode that has left its feed) keeps its protection through the grace period ([[ADR-0058 An episode that has left its feed is marked removed separately from its download state]], draft).
+
 A "Delete now" button is available for users who want immediate hard deletion.
 "Delete now" also immediately removes all associated content files.
 

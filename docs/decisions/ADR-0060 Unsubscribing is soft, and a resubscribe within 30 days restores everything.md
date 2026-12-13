@@ -37,5 +37,5 @@ related:
 
 - The cascading delete from a subscription to its episodes stays, but it is used only by the hard delete.
 - `deleted_at` is also the sync tombstone while the show is kept; the permanent tombstone replaces it after the hard delete.
-- Still to settle: pending queue entries for the show's episodes ([[subscription-unsubscribe]]), kept or dropped during the grace period. The feature's rule that files lose their protection on soft delete is unchanged here, so archive copies ([[ADR-0058 An episode that has left its feed is marked removed separately from its download state]]) of a soft-deleted show are eviction candidates until the show is restored.
+- Still to settle: pending queue entries for the show's episodes ([[subscription-unsubscribe]]), kept or dropped during the grace period. The feature's rule that files lose their protection on soft delete holds for ordinary downloads, but not for archive copies ([[ADR-0058 An episode that has left its feed is marked removed separately from its download state]]): they keep it through the grace period.
 - Not built yet.
