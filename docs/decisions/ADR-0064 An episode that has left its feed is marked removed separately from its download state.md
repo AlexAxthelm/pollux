@@ -5,6 +5,7 @@ feature:
   - "[[subscription-delisted-episodes]]"
   - "[[storage-protection]]"
 related:
+  - "[[ADR-0067 Moving on skips an episode whose audio is not available]]"
   - "[[ADR-0023 An episode is marked removed only after 48 hours of continuous absence]]"
   - "[[ADR-0037 Audio files are re-downloaded on each device, not synced]]"
   - "[[ADR-0040 The database schema is a single baseline until the first release]]"
@@ -34,8 +35,8 @@ The listener wants the opposite for downloaded episodes: a downloaded episode th
 - **Archive copies keep their protection when the show is unsubscribed.** This includes the grace period of a soft unsubscribe ([[ADR-0066 Unsubscribing is soft, and a resubscribe within 30 days restores everything]]), which otherwise releases a show's files. The unsubscribe confirmation says how many episodes may not be downloadable again, for example "12 episodes, including 3 that are no longer in the feed". "Delete now" asks for the same confirmation.
 - **Reappearing** in the feed clears `removed_from_feed_at` and leaves the download state alone. Under ADR-0023 a reappearing episode returned to `NotDownloaded`, which would have discarded a downloaded file's state.
 - **Removal is per device.** Each device refreshes its own feeds, so the mark is not synced.
-- #needs-decision **This disagrees with [[US-0262 Skip episodes whose audio is gone when moving on]] (accepted).** That story says a removed episode that is not downloaded "has no audio to play" and is skipped when moving on. This ADR says the app may still try to download one, because the server may still have the file. Both can hold if the skip applies to moving on automatically and a listener who taps the episode (or "Try to download") is allowed to try. Not decided; both statements are kept as written.
-- #needs-decision **How the combinations are named in the UI** (a badge for "removed from feed", and a term for a downloaded one such as "archive copy").
+- **Moving on past a removed episode** is covered by [[ADR-0067 Moving on skips an episode whose audio is not available]], of which [[US-0262 Skip episodes whose audio is gone when moving on]] is a specific case: a removed, not-downloaded episode is tried like any other when moving on, and skipped if its audio is gone.
+- #needs-decision **How the combinations are named in the UI** (a badge for "removed from feed", and a term for a downloaded one such as "archive copy"). Note that an episode the feed still lists but whose audio is gone is called *unavailable* ([[ADR-0067 Moving on skips an episode whose audio is not available]], draft), so that word is not free for removed episodes.
 
 ## Consequences
 
