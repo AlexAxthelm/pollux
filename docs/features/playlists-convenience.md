@@ -25,6 +25,8 @@ Playing from All subscriptions goes down the list: "next" is whatever follows th
 
 Convenience playlists have filters and sorts but no settings of their own, so an episode played from one resolves its settings from its show, then global, as it does when played from the library ([[ADR-0044 An episode's settings come from the context it is played from]]). Exceptions can be made if a need turns up.
 
+**As built.** All subscriptions and In progress are built, as above; Downloaded needs the Download status filter and Random needs the Random sort, neither of which exists yet. They are constructed in the core (`system_playlists`) and not stored; see [[playlists]], "As built".
+
 ## Quick options
 
 The stories ask for two related things, and the same solution may serve both:

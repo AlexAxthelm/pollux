@@ -297,7 +297,7 @@ private func seedPlayContext(_ db: DatabaseManager) async throws {
         isFlagged: false, fileSizeBytes: nil, localPath: nil,
     )
     try await db.execute(.upsertEpisode(episode))
-    try await db.execute(.savePlayContext(episodeId: "ep", source: .subscription(id: "sub")))
+    try await db.execute(.savePlayContext(episodeId: "ep", source: .subscription(id: "sub"), routeJson: "[]"))
 }
 
 @Test @MainActor func restoringTheSavedEpisodeDoesNotCreateTheAudioEngine() async throws {

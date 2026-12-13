@@ -11,12 +11,21 @@ use crate::capabilities::storage::{StorageOperation, StorageResult};
 use crate::defaults::{
     FAILURE_BACKOFF_SECS, MAX_RETRY_AFTER_SECS, RATE_LIMIT_BACKOFF_SECS, REFRESH_INTERVAL_HOURS,
 };
-use crate::domain::{DownloadStatus, Episode, EpisodeSortOrder, Subscription};
+use crate::domain::{
+    DownloadStatus, Episode, EpisodeSortOrder, OrderKey, PlaylistRule, PlaylistSource, RuleKind,
+    SourcePicker, Subscription,
+};
 use crate::effect::Effect;
 use crate::feed_parser::{now_unix, parse_feed};
 use crate::html::strip_html_preview;
+use crate::library_stats;
 use crate::model::{DownloadProgress, Model, QueuedDownload};
 use crate::player;
+use crate::playlist_advance;
+use crate::playlist_editor;
+use crate::playlist_editor::history::tracked;
+use crate::playlist_view;
+use crate::playlists;
 use crate::settings::{self, SettingChange, SettingsScope};
 use crate::theme::{theme_view, ThemeId, ThemeMode};
 use crate::view_model::{
@@ -43,6 +52,7 @@ impl App for Pollux {
         match event {
             Event::Started => {
                 model.loading = true;
+                model.playlists_loading = true;
                 model.settings_load_pending = true;
                 // Interrupted downloads are deliberately NOT resumed here: the core is
                 // also created when iOS launches the app in the background (for a
@@ -62,6 +72,7 @@ impl App for Pollux {
                 subscriptions
                     .and(context)
                     .and(settings::load_all(model))
+                    .and(playlists::load_all())
                     .and(render())
             }
             Event::ResumePendingDownloads => {
@@ -94,7 +105,9 @@ impl App for Pollux {
                     model.auto_refresh_pending = false;
                     enqueue_due_refreshes(model);
                 }
-                maybe_start_next_refresh(model).and(render())
+                maybe_start_next_refresh(model)
+                    .and(library_stats::maybe_request(model))
+                    .and(render())
             }
             Event::PendingDownloadsLoaded(result) => {
                 // Rebuild the queue from downloads a prior session left in flight and
@@ -193,6 +206,9 @@ impl App for Pollux {
             },
             Event::FeedSaved(result) => {
                 model.loading = false;
+                // A new subscription changes what every playlist holds, so the library's rows
+                // are counted again (ADR-0058: a trigger beyond the library appearing).
+                let mut recount = Command::done();
                 match *result {
                     StorageResult::Subscription(sub) => {
                         if let Some(pos) = model.subscriptions.iter().position(|s| s.id == sub.id) {
@@ -201,13 +217,16 @@ impl App for Pollux {
                             model.subscriptions.push(sub);
                         }
                         model.error = None;
+                        recount = library_stats::on_shown(model);
                     }
                     StorageResult::Error(e) => model.error = Some(e),
                     unexpected => {
                         model.error = Some(format!("unexpected storage result: {unexpected:?}"))
                     }
                 }
-                render()
+                playlist_view::refresh_if_open(model)
+                    .and(recount)
+                    .and(render())
             }
             Event::RefreshSubscription(id) => {
                 enqueue_refresh(model, &id);
@@ -373,7 +392,9 @@ impl App for Pollux {
                         model.selected_subscription = Some(saved);
                         cmd = load_episodes(&subscription_id);
                     }
-                    cmd.and(maybe_start_next_refresh(model)).and(render())
+                    cmd.and(maybe_start_next_refresh(model))
+                        .and(playlist_view::refresh_if_open(model))
+                        .and(render())
                 }
                 StorageResult::Error(e) => record_refresh_outcome(
                     model,
@@ -486,10 +507,17 @@ impl App for Pollux {
                 render()
             }
             Event::SetEpisodeSort(order) => {
-                // The sort is applied in view(), so this only records the choice
-                // and re-renders — no storage round-trip needed.
-                model.episode_sort = order;
-                render()
+                // The order a show's episodes are listed in is the order its implicit playlist
+                // plays in, so it is the show's stored Episode order, not a view choice
+                // (ADR-0028). It is applied in view().
+                match model.selected_subscription.as_ref().map(|s| s.id.clone()) {
+                    Some(id) => settings::set(
+                        model,
+                        SettingsScope::Subscription(id),
+                        SettingChange::EpisodeOrder(Some(order)),
+                    ),
+                    None => Command::done(),
+                }
             }
             Event::DownloadEpisode(episode_id) => {
                 // A fresh user action supersedes any stale op-failure notice.
@@ -660,7 +688,7 @@ impl App for Pollux {
                         message: format!("Couldn't save the download's state: {e}"),
                     });
                 }
-                render()
+                playlist_view::refresh_if_open(model).and(render())
             }
             Event::SetTheme { id, mode } => {
                 // Records the theme choice and re-renders; resolution to platform
@@ -702,6 +730,107 @@ impl App for Pollux {
                 player::on_response(model, session, *result)
             }
             Event::PlayContextLoaded(result) => player::on_context_loaded(model, *result),
+            Event::PlaylistsLoaded(result) => {
+                let loaded = playlists::on_loaded(model, *result);
+                loaded.and(library_stats::maybe_request(model))
+            }
+            Event::RetryPlaylistsLoad => {
+                // Only after a read that failed: otherwise the list is as it was read.
+                if model.playlists_error.is_some() {
+                    playlists::load_all()
+                } else {
+                    Command::done()
+                }
+            }
+            Event::OpenPlaylist { playlist_id } => playlist_view::open(model, playlist_id),
+            Event::ClosePlaylist => playlist_view::close(model),
+            Event::NewPlaylist => playlist_editor::new_blank(model),
+            Event::EditPlaylist { playlist_id } => playlist_editor::edit(model, &playlist_id),
+            Event::RenamePlaylistDraft(name) => {
+                // Typing is one step until something else is edited.
+                tracked(model, Some("name".into()), |m| {
+                    playlist_editor::rename(m, name)
+                })
+            }
+            Event::DiscardPlaylistDraft => playlist_editor::discard(model),
+            Event::SavePlaylistDraft => playlist_editor::save(model),
+            Event::UndoPlaylistEdit => playlist_editor::history::undo(model),
+            Event::RedoPlaylistEdit => playlist_editor::history::redo(model),
+            Event::ChoosePlaylistSources { picker, chosen } => tracked(model, None, |m| {
+                playlist_editor::choose_sources(m, picker, chosen)
+            }),
+            Event::RemovePlaylistSource { entry_id } => tracked(model, None, |m| {
+                playlist_editor::remove_source(m, &entry_id)
+            }),
+            Event::MovePlaylistSource { entry_id, to } => tracked(model, None, |m| {
+                playlist_editor::move_source(m, &entry_id, to as usize)
+            }),
+            Event::ConfirmPlaylistLoop => tracked(model, None, playlist_editor::loops::confirm),
+            Event::CancelPlaylistLoop => playlist_editor::loops::cancel(model),
+            Event::SetPlaylistDraftSetting(change) => {
+                tracked(model, None, |m| playlist_editor::set_setting(m, change))
+            }
+            Event::AddPlaylistRule { kind } => {
+                tracked(model, None, |m| playlist_editor::rules::add(m, kind))
+            }
+            Event::RemovePlaylistRule { index } => tracked(model, None, |m| {
+                playlist_editor::rules::remove(m, index as usize)
+            }),
+            Event::MovePlaylistRule { index, to } => tracked(model, None, |m| {
+                playlist_editor::rules::move_to(m, index as usize, to as usize)
+            }),
+            Event::SetPlaylistRule { index, rule } => {
+                // Typing or stepping one rule's values is one step until something else is edited.
+                tracked(model, Some(format!("rule:{index}")), |m| {
+                    playlist_editor::rules::set(m, index as usize, rule)
+                })
+            }
+            Event::ResolvePlaylistDraft => playlist_editor::counts::settle(model),
+            Event::ShowPlaylistPreview => playlist_editor::preview::show(model),
+            Event::HidePlaylistPreview => playlist_editor::preview::hide(model),
+            Event::PlaylistPreviewRowsNeeded { from, to } => {
+                playlist_editor::preview::rows_needed(model, from, to)
+            }
+            Event::PlaylistPreviewRowsFetched { seq, batch, result } => {
+                playlist_editor::preview::on_rows_fetched(model, seq, batch, *result)
+            }
+            Event::PlaylistEditorEpisodesRead { seq, result } => {
+                playlist_editor::counts::on_episodes_read(model, seq, *result)
+            }
+            Event::PlaylistSaved(result) => playlist_editor::on_saved(model, &result),
+            Event::DeletePlaylist { playlist_id } => playlist_editor::delete(model, playlist_id),
+            Event::PlaylistDeleted {
+                playlist_id,
+                result,
+            } => playlist_editor::on_deleted(model, &playlist_id, &result),
+            Event::PlaylistRowsNeeded { from, to } => playlist_view::rows_needed(model, from, to),
+            Event::PlaylistViewEpisodesRead { seq, result } => {
+                playlist_view::on_episodes_read(model, seq, *result)
+            }
+            Event::PlaylistViewRowsFetched { seq, batch, result } => {
+                playlist_view::on_rows_fetched(model, seq, batch, *result)
+            }
+            Event::LibraryShown => library_stats::on_shown(model),
+            Event::LibraryEpisodesRead { seq, result } => {
+                library_stats::on_read(model, seq, *result)
+            }
+            Event::PlayFromPlaylist {
+                playlist_id,
+                episode_id,
+                route_json,
+            } => playlists::play_from_playlist(model, playlist_id, episode_id, route_json),
+            Event::PlaylistEpisodesRead { seq, result } => {
+                playlists::on_episodes_read(model, seq, *result)
+            }
+            Event::PlaylistEpisodeFetched { seq, result } => {
+                playlists::on_episode_fetched(model, seq, *result)
+            }
+            Event::AdvanceEpisodesRead { seq, result } => {
+                playlist_advance::on_episodes_read(model, seq, *result)
+            }
+            Event::AdvanceEpisodeFetched { seq, result } => {
+                playlist_advance::on_episode_fetched(model, seq, *result)
+            }
             Event::RetrySettingsLoad => settings::retry_load(model),
             Event::SettingsLoaded(result) => {
                 let mut cmd = settings::on_loaded(model, *result);
@@ -720,10 +849,11 @@ impl App for Pollux {
             } => settings::set(model, SettingsScope::Subscription(subscription_id), change),
             // Required resolution sink for the settings write. The change is already in
             // memory and in effect; see `settings::set` for what a failed write means.
-            Event::SettingsSaved(result) => settings::on_saved(*result),
+            Event::SettingsSaved { scope, result } => settings::on_saved(model, &scope, &result),
+            Event::RetrySettingsSave => settings::retry_failed_saves(model),
             // Required resolution sink for playback persistence writes. These are
             // best-effort (the next checkpoint retries), so there is nothing to do.
-            Event::PlaybackPersisted(_) => Command::done(),
+            Event::PlaybackPersisted(_) => playlist_view::on_write_confirmed(model),
             Event::PlayContextSaved { episode_id, result } => {
                 player::on_context_saved(model, &episode_id, &result)
             }
@@ -754,14 +884,22 @@ impl App for Pollux {
         ViewModel {
             library: LibraryView {
                 subscriptions,
-                loading: model.loading,
+                // One go (US-0241): the list waits for the shows and the playlists both.
+                loading: model.loading || model.playlists_loading,
                 error: model.error.clone(),
                 refreshing: model.refreshing.is_some() || !model.refresh_queue.is_empty(),
+                playlists: playlists::summaries(model),
+                playlists_error: model.playlists_error.clone(),
+                playlist_notice: playlists::notice_view(model),
             },
             subscription_detail: build_subscription_detail(model),
+            playlist_detail: playlist_view::view(model),
+            playlist_editor: playlist_editor::view(model),
             player: player::player_view(model),
             theme: theme_view(model.theme_id, model.theme_mode),
             settings: settings::global_view(model),
+            show_advanced: settings::show_advanced(model),
+            settings_save_error: settings::save_error(model),
         }
     }
 }
@@ -776,6 +914,7 @@ fn waits_for_settings(event: &Event) -> bool {
     matches!(
         event,
         Event::PlayEpisode(_)
+            | Event::PlayFromPlaylist { .. }
             | Event::Play
             | Event::Pause
             | Event::TogglePlay
@@ -791,7 +930,12 @@ fn waits_for_settings(event: &Event) -> bool {
 /// returned the rows.
 fn build_subscription_detail(model: &Model) -> SubscriptionDetailView {
     let mut episodes: Vec<EpisodeSummary> = model.episodes.iter().map(episode_summary).collect();
-    sort_episodes(&mut episodes, model.episode_sort);
+    let order = model
+        .selected_subscription
+        .as_ref()
+        .map(|s| settings::episode_order_for(model, &s.id))
+        .unwrap_or_default();
+    sort_episodes(&mut episodes, order);
 
     // Overlay the in-flight download's live byte progress onto its row. Progress is
     // transient runtime state (not stored on the Episode), so it is injected here at
@@ -827,7 +971,7 @@ fn build_subscription_detail(model: &Model) -> SubscriptionDetailView {
         title,
         artwork_url,
         episodes,
-        sort_order: model.episode_sort,
+        sort_order: order,
         loading: model.detail_loading,
         error: model.detail_error.clone(),
         download_notice: model.download_notice.clone(),
@@ -873,20 +1017,18 @@ fn episode_summary(e: &Episode) -> EpisodeSummary {
 
 /// Sorts episodes in place for display. For both date orders, episodes with no
 /// `pub_date` sort last so undated items never crowd out the meaningful ordering.
+///
+/// The comparison is `EpisodeSortOrder::compare`, the one playback moves down a show by, so what
+/// is listed is what plays, ties included.
 fn sort_episodes(episodes: &mut [EpisodeSummary], order: EpisodeSortOrder) {
-    match order {
-        EpisodeSortOrder::PubDateDesc => {
-            // Missing dates last, then newest first. `Reverse` gives the descending
-            // order without negating (which would overflow at i64::MIN).
-            episodes.sort_by_key(|e| (e.pub_date.is_none(), std::cmp::Reverse(e.pub_date)));
-        }
-        EpisodeSortOrder::PubDateAsc => {
-            episodes.sort_by_key(|e| (e.pub_date.is_none(), e.pub_date));
-        }
-        EpisodeSortOrder::TitleAsc => {
-            episodes.sort_by_cached_key(|e| e.title.to_lowercase());
+    fn key(e: &EpisodeSummary) -> OrderKey<'_> {
+        OrderKey {
+            pub_date: e.pub_date,
+            title: &e.title,
+            id: &e.id,
         }
     }
+    order.sort(episodes, key);
 }
 
 /// Queues an episode's download (and starts it if nothing is in flight). Only a
@@ -1466,6 +1608,166 @@ pub enum Event {
     /// Every setting saved by an earlier session (global and per subscription), loaded at
     /// launch, or by a retry.
     SettingsLoaded(Box<StorageResult>),
+    /// Every playlist the user has saved, loaded at launch.
+    PlaylistsLoaded(Box<StorageResult>),
+    /// The listener asked to try again after the saved playlists could not be read
+    /// (`LibraryView::playlists_error`). Ignored when nothing failed.
+    RetryPlaylistsLoad,
+    /// The library is on screen, or a refresh finished while it was: work out the numbers on
+    /// its playlist rows again (ADR-0058). More triggers can send this later.
+    LibraryShown,
+    /// A playlist's page was opened (the shell sends this when it appears): resolve the playlist
+    /// and start loading its rows (ADR-0058).
+    OpenPlaylist {
+        playlist_id: String,
+    },
+    /// The playlist's page was closed. Nothing more is read for it.
+    ClosePlaylist,
+    /// The listener started a new, blank playlist: open the editor on it (`playlists-editor`).
+    NewPlaylist,
+    /// The listener opened a saved playlist for editing. Ignored for one that cannot be edited.
+    EditPlaylist {
+        playlist_id: String,
+    },
+    /// The name was typed into the editor.
+    RenamePlaylistDraft(String),
+    /// The listener left the editor without saving (the shell has asked about unsaved changes).
+    DiscardPlaylistDraft,
+    /// The listener pressed Save in the editor.
+    SavePlaylistDraft,
+    /// A picker was confirmed with these sources checked: the draft's sources of that picker's
+    /// kind become exactly them (kept ones keep their place, new ones go at the end).
+    ChoosePlaylistSources {
+        picker: SourcePicker,
+        chosen: Vec<PlaylistSource>,
+    },
+    /// The listener removed a row from the Sources section.
+    RemovePlaylistSource {
+        entry_id: String,
+    },
+    /// The listener moved a row so it ends up at place `to` of the list (counting from zero).
+    MovePlaylistSource {
+        entry_id: String,
+        to: u32,
+    },
+    /// The listener pressed Undo in the editor: the draft goes back to before its last edit.
+    UndoPlaylistEdit,
+    /// The listener pressed Redo: the edit that was undone is done again.
+    RedoPlaylistEdit,
+    /// The listener said to add the held choice of sources anyway, making the loop.
+    ConfirmPlaylistLoop,
+    /// The listener said not to: the held choice is dropped.
+    CancelPlaylistLoop,
+    /// The listener changed one of the playlist's settings in the editor (`None` in the change
+    /// resets it to follow the level above). Saved with the playlist.
+    SetPlaylistDraftSetting(SettingChange),
+    /// The listener added a rule of this kind at the bottom of the Rules section.
+    AddPlaylistRule {
+        kind: RuleKind,
+    },
+    /// The listener removed the rule at this place (counting from zero).
+    RemovePlaylistRule {
+        index: u32,
+    },
+    /// The listener moved the rule at `index` so it ends up at place `to`.
+    MovePlaylistRule {
+        index: u32,
+        to: u32,
+    },
+    /// The listener changed the values of the rule at `index`; the rule keeps its kind.
+    SetPlaylistRule {
+        index: u32,
+        rule: PlaylistRule,
+    },
+    /// The listener paused after changing a rule's values: work out the counts (and the preview)
+    /// for the draft as it is now. `SetPlaylistRule` does not, so quick typing is not counted
+    /// on every keystroke.
+    ResolvePlaylistDraft,
+    /// The editor's preview is on screen: resolve the draft's list for it.
+    ShowPlaylistPreview,
+    /// The preview has left the screen.
+    HidePlaylistPreview,
+    /// The shell is scrolling towards rows `from..to` of the preview.
+    PlaylistPreviewRowsNeeded {
+        from: u32,
+        to: u32,
+    },
+    /// A batch of the preview's rows was read.
+    PlaylistPreviewRowsFetched {
+        seq: u32,
+        batch: u32,
+        result: Box<StorageResult>,
+    },
+    /// The episodes for the editor's counts were read (`seq` names the request).
+    PlaylistEditorEpisodesRead {
+        seq: u32,
+        result: Box<StorageResult>,
+    },
+    /// Storage answered the save.
+    PlaylistSaved(Box<StorageResult>),
+    /// The listener confirmed deleting a saved playlist. Ignored for one that is not the user's.
+    DeletePlaylist {
+        playlist_id: String,
+    },
+    /// Storage answered the delete of `playlist_id`.
+    PlaylistDeleted {
+        playlist_id: String,
+        result: Box<StorageResult>,
+    },
+    /// The shell is scrolling towards rows `from..to` of the open playlist (indices into its
+    /// list): read the batches that hold them ahead of the background ones.
+    PlaylistRowsNeeded {
+        from: u32,
+        to: u32,
+    },
+    /// The episodes the open playlist needs to be resolved, for the resolution numbered `seq`.
+    PlaylistViewEpisodesRead {
+        seq: u32,
+        result: Box<StorageResult>,
+    },
+    /// A batch of the open playlist's rows, read whole, for the resolution numbered `seq`.
+    PlaylistViewRowsFetched {
+        seq: u32,
+        batch: u32,
+        result: Box<StorageResult>,
+    },
+    /// The episodes the library's playlists need to be counted, for the read numbered `seq`.
+    LibraryEpisodesRead {
+        seq: u32,
+        result: Box<StorageResult>,
+    },
+    /// The listener pressed play on a playlist, or on an episode in it. `episode_id` is the
+    /// episode to start with (`None` for the playlist's own play control, which starts at the
+    /// first). `route_json` is the route of the row they pressed, exactly as the playlist view
+    /// gave it, so that with Deduplicate off the right copy is started (ADR-0056); without it
+    /// the first copy of the episode is. The playlist is resolved first, and nothing changes
+    /// if it cannot be.
+    PlayFromPlaylist {
+        playlist_id: String,
+        episode_id: Option<String>,
+        route_json: Option<String>,
+    },
+    /// The episodes the playlist needed to be resolved, for the request numbered `seq`.
+    PlaylistEpisodesRead {
+        seq: u32,
+        result: Box<StorageResult>,
+    },
+    /// The episode a playlist play chose, read whole, for the request numbered `seq`.
+    PlaylistEpisodeFetched {
+        seq: u32,
+        result: Box<StorageResult>,
+    },
+    /// The episodes the playlist needs to move on from a finished episode, for the advance
+    /// numbered `seq` (ADR-0049).
+    AdvanceEpisodesRead {
+        seq: u32,
+        result: Box<StorageResult>,
+    },
+    /// The episode that follows the finished one, read whole, for the advance numbered `seq`.
+    AdvanceEpisodeFetched {
+        seq: u32,
+        result: Box<StorageResult>,
+    },
     /// The app came to the foreground: if the launch read of the saved settings failed, read
     /// them again. Does nothing once a read has succeeded or while one is in flight.
     RetrySettingsLoad,
@@ -1478,7 +1780,12 @@ pub enum Event {
         change: SettingChange,
     },
     /// Resolution sink for the settings write.
-    SettingsSaved(Box<StorageResult>),
+    SettingsSaved {
+        scope: SettingsScope,
+        result: Box<StorageResult>,
+    },
+    /// The listener asked to try again after a settings write failed (`ViewModel::settings_save_error`).
+    RetrySettingsSave,
     /// Resolution sink for best-effort playback writes (position, play-context clears).
     /// Position writes retry at the next checkpoint, so there is nothing to do.
     PlaybackPersisted(Box<StorageResult>),
@@ -1605,8 +1912,8 @@ mod tests {
         assert!(model.loading);
 
         let effects: Vec<Effect> = cmd.effects().collect();
-        // ListSubscriptions + LoadPlayContext + LoadAllSettings + render.
-        assert_eq!(effects.len(), 4);
+        // ListSubscriptions + LoadPlayContext + LoadAllSettings + LoadAllPlaylists + render.
+        assert_eq!(effects.len(), 5);
 
         let has_context = effects
             .iter()
@@ -2109,7 +2416,10 @@ mod tests {
             Event::SetEpisodeSort(EpisodeSortOrder::PubDateAsc),
             &mut model,
         );
-        assert_eq!(model.episode_sort, EpisodeSortOrder::PubDateAsc);
+        assert_eq!(
+            settings::episode_order_for(&model, "sub-id"),
+            EpisodeSortOrder::PubDateAsc
+        );
         assert_eq!(
             detail_titles(&app, &model),
             vec!["Alpha", "Charlie", "Bravo"]
@@ -2148,14 +2458,14 @@ mod tests {
             ],
         );
 
-        model.episode_sort = EpisodeSortOrder::PubDateDesc;
+        model.global_settings.episode_order = Some(EpisodeSortOrder::PubDateDesc);
         assert_eq!(
             detail_titles(&app, &model),
             vec!["Dated New", "Dated Old", "Undated"],
             "undated sorts last, newest first"
         );
 
-        model.episode_sort = EpisodeSortOrder::PubDateAsc;
+        model.global_settings.episode_order = Some(EpisodeSortOrder::PubDateAsc);
         assert_eq!(
             detail_titles(&app, &model),
             vec!["Dated Old", "Dated New", "Undated"],

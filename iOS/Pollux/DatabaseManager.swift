@@ -68,11 +68,11 @@ actor DatabaseManager {
     }
 
     /// App-wide state: the saved play context and the user's settings. `execute` routes
-    /// everything it does not handle here, and this routes on to `executeEpisode`.
+    /// everything it does not handle here, and this routes on to `executePlaylists`.
     private func executeAppState(_ operation: StorageOperation) async throws -> StorageResult {
         switch operation {
-        case let .savePlayContext(episodeId, source):
-            try await savePlayContext(episodeId: episodeId, source: source)
+        case let .savePlayContext(episodeId, source, routeJson):
+            try await savePlayContext(episodeId: episodeId, source: source, routeJson: routeJson)
         case .loadPlayContext:
             try loadPlayContext()
         case .clearPlayContext:
@@ -82,11 +82,30 @@ actor DatabaseManager {
         case .loadAllSettings:
             try loadAllSettings()
         default:
+            try await executePlaylists(operation)
+        }
+    }
+
+    /// Playlists, and the reads that resolve them and fill their rows. `executeAppState` routes
+    /// everything it does not handle here, and this routes on to `executeEpisode`.
+    private func executePlaylists(_ operation: StorageOperation) async throws -> StorageResult {
+        switch operation {
+        case let .savePlaylist(playlist):
+            try await savePlaylist(playlist)
+        case .loadAllPlaylists:
+            try loadAllPlaylists()
+        case let .deletePlaylist(id):
+            try await deletePlaylist(id: id)
+        case let .listEpisodesForResolution(subscriptionIds):
+            try listEpisodesForResolution(subscriptionIds: subscriptionIds)
+        case let .getEpisodes(ids):
+            try getEpisodes(ids: ids)
+        default:
             try await executeEpisode(operation)
         }
     }
 
-    /// Episode-scoped storage operations. `executeAppState` routes everything it does not
+    /// Episode-scoped storage operations. `executePlaylists` routes everything it does not
     /// handle here; the `default` is unreachable (every remaining case is covered).
     private func executeEpisode(_ operation: StorageOperation) async throws -> StorageResult {
         switch operation {
@@ -192,6 +211,11 @@ actor DatabaseManager {
             // The subscription's own settings go with it, in the same transaction.
             try db.execute(
                 sql: "DELETE FROM settings WHERE scope_kind = 'subscription' AND scope_id = ?",
+                arguments: [id],
+            )
+            // It stops being a source of any playlist.
+            try db.execute(
+                sql: "DELETE FROM playlist_sources WHERE kind = 'subscription' AND source_id = ?",
                 arguments: [id],
             )
         }

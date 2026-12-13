@@ -103,7 +103,7 @@ A query definition: an ordered list of sources (possibly none, which is an empty
 Produces an ordered Episode list at query time — it is not a stored list of
 episodes (apart from the hand-picked list below, which stores episode ids).
 
-One-to-many with PlaylistSource, PlaylistRule and PlaylistPin. A **system** playlist (a convenience playlist, [[playlists-convenience]]) is a real row with a fixed id from a reserved range, flagged as system (its app-defined source entries have fixed ids too); its sources and rules come from the app and are not stored, so the resolver reads a playlist's definition either from storage (a user playlist) or from the app (a system playlist).
+One-to-many with PlaylistSource, PlaylistRule and PlaylistPin. A **system** playlist (a convenience playlist, [[playlists-convenience]]) is a real row with a fixed id from a reserved range, flagged as system (its app-defined source entries have fixed ids too; as built the flag is the reserved range itself, `system:`, and the playlists are constructed in code, never stored); its sources and rules come from the app and are not stored, so the resolver reads a playlist's definition either from storage (a user playlist) or from the app (a system playlist).
 
 See also: [[GLOSSARY]] — Playlist.
 
@@ -111,7 +111,7 @@ See also: [[GLOSSARY]] — Playlist.
 
 A join entity between a Playlist and one of its sources. A source may be a
 Subscription, another Playlist (enabling meta-playlists), or the convenience **All shows** source that follows the library. Carries an ordering
-so that "by source" sorts are deterministic. Queue is not an allowed PlaylistSource;
+so that "by source" sorts are deterministic, and an **id of its own**, minted when the entry is added and kept when it is moved, which a playback route names ([[ADR-0044 An episode's settings come from the context it is played from]]). Removing a source and adding it again makes a new entry. The id is unique within its playlist, not across playlists, because a route names both. Queue is not an allowed PlaylistSource;
 its playback-route step does not make it available to playlist resolution ([[ADR-0054 Queued playback adds a queue step at the head of its route]]).
 
 A further kind of source is the playlist's own **hand-picked list**: single episode ids,
@@ -133,6 +133,8 @@ One row of a playlist's rule stack ([[ADR-0047 A playlist's rules are one ordere
 - `direction` (asc or desc): sorts that have one.
 - `position`: its place in the stack; how the rules combine is in [[ADR-0047 A playlist's rules are one ordered stack of operations on the list]].
 
+*As built:* the row stores `position` and one JSON string holding the whole rule (its kind, parameters, polarity and direction), so the columns above are fields of that JSON and a new rule needs no schema change.
+
 A playlist has at most one Deduplicate and at most one Manual ordering (which exists while the playlist has pins, PlaylistPin above). The Sources section is a different ordered list: PlaylistSource keeps its own order, which the "by source" sort and Deduplicate's "first" read.
 
 ### PlayContext *(Identified)*
@@ -148,7 +150,7 @@ user-facing copy until this is resolved.
 Relationships: references a Playlist or Subscription (via EpisodeSource), and
 an Episode.
 
-When an episode starts, the context also holds its route and the resolved settings values, so the player keeps one consistent copy (see [[ADR-0044 An episode's settings come from the context it is played from]]). The playback route may start with a Queue step; settings use its origin route, with that prefix removed ([[ADR-0054 Queued playback adds a queue step at the head of its route]]). Only the final values are stored, not each level's own setting, so if any step of the origin route is gone (a playlist deleted, or a source entry removed) the playing episode keeps its values until it ends. *Not built yet.*
+When an episode starts, the context also holds its route and the resolved settings values, so the player keeps one consistent copy (see [[ADR-0044 An episode's settings come from the context it is played from]]). The playback route may start with a Queue step; settings use its origin route, with that prefix removed ([[ADR-0054 Queued playback adds a queue step at the head of its route]]). Only the final values are stored, not each level's own setting, so if any step of the origin route is gone (a playlist deleted, or a source entry removed) the playing episode keeps its values until it ends. *Not built yet:* the resolved settings values. *Built:* the route (below).
 
 The queue ([[ADR-0046 Queued episodes play before the active playlist resumes]]) also persists
 with the play context: pending entries each store an episode id and the origin route they were
@@ -161,7 +163,7 @@ episode also keeps its origin source's name as it was when it started, so the pl
 still label it if the playlist is deleted. See [[ADR-0054 Queued playback adds a queue step at the head of its route]]. *Not built yet.*
 
 Stored in the single-row `play_context` table as the episode id plus the source as
-a kind and an id (`Subscription` today). Position is not stored here: it lives on
+a kind and an id (`Subscription` or `Playlist`), and the route as one JSON string (`route_json`, written and read by the core and opaque to the shell, `[]` for an episode played from a show). A route that will not read on restore (damaged, or written by a newer build) restores as no route and does not cost the listener the episode. Position is not stored here: it lives on
 the episode row, so the two can never disagree.
 
 ---

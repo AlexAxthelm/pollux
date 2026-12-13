@@ -1,7 +1,12 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::capabilities::player::MediaSource;
-use crate::domain::{Episode, EpisodeSortOrder, EpisodeSource, Subscription};
+use crate::domain::{Episode, EpisodeSource, PlaybackRoute, Playlist, Subscription};
+use crate::library_stats::RowStats;
+use crate::playlist_advance::{Advance, AdvanceRetry};
+use crate::playlist_editor::PlaylistEditor;
+use crate::playlist_view::OpenPlaylist;
+use crate::playlists::{PendingPlaylistPlay, PlaylistNotice, UnreadablePlaylist};
 use crate::settings::{SettingChange, Settings, SettingsScope};
 use crate::theme::{ThemeId, ThemeMode};
 use crate::view_model::DownloadNotice;
@@ -9,6 +14,51 @@ use crate::view_model::DownloadNotice;
 #[derive(Default)]
 pub struct Model {
     pub subscriptions: Vec<Subscription>,
+    // The saved playlists, in the order they were first saved, and the ones this build could
+    // not read. Kept apart from the library `loading`/`error` like the settings are. Saving a
+    // playlist must wait for `playlists_loaded`, as saving settings does (US-0235), or a failed
+    // read could be overwritten by the next change.
+    pub playlists: Vec<Playlist>,
+    pub unreadable_playlists: Vec<UnreadablePlaylist>,
+    pub playlists_loaded: bool,
+    pub playlists_error: Option<String>,
+    // Starting playback from a playlist takes two reads (the episodes to resolve, then the
+    // chosen episode), so the request waits here between them. `playlist_play_seq` numbers the
+    // requests, and an answer to any but the latest is dropped. A request that cannot start
+    // leaves its reason in `playlist_notice`, and whatever was playing is left alone.
+    pub playlist_play: Option<PendingPlaylistPlay>,
+    pub playlist_play_seq: u32,
+    pub playlist_notice: Option<PlaylistNotice>,
+    // The numbers on the library's playlist rows (ADR-0058), by playlist id, worked out from one
+    // read when the library is shown. `library_stats_wanted` is set by the shell asking and
+    // cleared when the read is sent, which waits until the shows and the playlists have both
+    // loaded; `library_stats_seq` numbers the reads, and an answer to any but the latest is
+    // dropped. `playlists_loading` is true from `Started` until the playlists read answers, so
+    // the library list can appear in one go (US-0241).
+    pub library_stats: HashMap<String, RowStats>,
+    pub library_stats_wanted: bool,
+    pub library_stats_seq: u32,
+    pub playlists_loading: bool,
+    // The playlist page that is open, if any (ADR-0058): its resolved list, the rows loaded so far,
+    // and the batches still to load. `playlist_view_seq` numbers the resolutions of it, so an
+    // answer to an earlier one is dropped. `playlist_view_dirty` is set when something that can
+    // change what a playlist lists was written (an episode started, finished or was left), and
+    // the next confirmation from storage re-resolves the open playlist, so it is not read
+    // before the write has landed.
+    pub playlist_view: Option<OpenPlaylist>,
+    pub playlist_view_seq: u32,
+    /// Numbers the editor's requests for counts and preview rows across every editor that is
+    /// opened, so that an answer for an editor that was closed can never be taken for one of the
+    /// editor that is open now (`playlist_editor/counts.rs`).
+    pub editor_seq: u32,
+    pub playlist_view_dirty: bool,
+    // The playlist being created or edited, if the editor is open (`playlist_editor.rs`).
+    pub playlist_editor: Option<PlaylistEditor>,
+    // Moving on when a playlist episode ends (ADR-0049): `advance` is the resolution in flight,
+    // and `advance_retry` is the wait after one that failed, where Play tries again. Neither is
+    // saved. See `playlist_advance.rs`.
+    pub advance: Option<Advance>,
+    pub advance_retry: Option<AdvanceRetry>,
     pub loading: bool,
     pub error: Option<String>,
 
@@ -16,7 +66,6 @@ pub struct Model {
     // above so opening a feed's episode list never clobbers the Library state.
     pub selected_subscription: Option<Subscription>,
     pub episodes: Vec<Episode>,
-    pub episode_sort: EpisodeSortOrder,
     pub detail_loading: bool,
     pub detail_error: Option<String>,
     // A non-blocking warning that the episode list on screen may be out of date: a
@@ -96,6 +145,12 @@ pub struct Model {
     // Each subscription's overridden settings, by subscription id. A subscription with no
     // entry has set nothing. Read through `crate::settings::resolve` with the global ones.
     pub subscription_settings: HashMap<String, Settings>,
+    /// The settings a playlist has set, by playlist id. A playlist that has set nothing has no
+    /// entry. Removed with the playlist.
+    pub playlist_settings: HashMap<String, Settings>,
+    /// The levels whose settings write has failed and has not since worked (US-0236): the change
+    /// is in effect for this run but not saved. The user is told while this is not empty.
+    pub settings_save_failed: Vec<crate::settings::SettingsScope>,
     // True once the saved settings have really been answered (found, not found, or found but
     // unparseable), and false while the load is pending or the read failed. Saving is held
     // until then, so a failed read can't be overwritten by the next change (US-0235).
@@ -131,6 +186,14 @@ pub struct ActivePlayback {
     /// What playback was started from (a subscription today, a playlist later); named
     /// by the player's "From:" row and navigated back to from it.
     pub source: EpisodeSource,
+    /// How the episode was reached from that source: the playlists and source entries it came
+    /// through, optionally with a queue step at the head (ADR-0044, ADR-0054). Empty when it was
+    /// played from a show or the library. Fixed when the episode starts and restored with it.
+    pub route: PlaybackRoute,
+    /// The settings in effect for this episode, resolved along its route when it started and
+    /// resolved again when a setting changes while every step of the route still exists
+    /// (`settings::refresh_active`, ADR-0044).
+    pub settings: crate::settings::ResolvedSettings,
     /// Whether the shell's engine currently has this episode loaded. False right after
     /// a cold-start restore (and after an error), so the next Play issues a `Load`.
     pub loaded: bool,
