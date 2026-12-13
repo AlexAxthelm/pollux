@@ -1,9 +1,8 @@
 import App
 import AVFoundation
 import Foundation
-import Testing
-
 @testable import Pollux
+import Testing
 
 // What the engine tells the core while an item plays: position ticks, the end of the file,
 // failures. Nothing is actually played: ticks are driven through `reportTick`, and the
@@ -30,7 +29,9 @@ private func load(_ rig: EngineRig, session: UInt32, path: String, start: UInt32
 @MainActor
 private func ticks(_ rig: EngineRig) -> [[UInt32]] {
     rig.log.events.compactMap {
-        if case let .playerTick(session, position) = $0 { return [session, position] }
+        if case let .playerTick(session, position) = $0 {
+            return [session, position]
+        }
         return nil
     }
 }
@@ -52,12 +53,12 @@ private func failureNotification(for item: AVPlayerItem?, message: String?) {
     )
 }
 
-@Suite @MainActor struct PlaybackManagerEventTests {
+@MainActor struct PlaybackManagerEventTests {
     // MARK: - Position ticks
 
-    @Test func aTickIsReportedOnceTheLoadHasSettled() async throws {
+    @Test func `a tick is reported once the load has settled`() async throws {
         let rig = makeEngineRig()
-        load(rig, session: 3, path: try rig.installAudio())
+        try load(rig, session: 3, path: rig.installAudio())
         try await waitUntil { rig.manager.pendingSeeks == 0 }
 
         rig.manager.reportTick(seconds: 12.9, isPlaying: true)
@@ -65,9 +66,9 @@ private func failureNotification(for item: AVPlayerItem?, message: String?) {
         #expect(ticks(rig) == [[3, 12]])
     }
 
-    @Test func ticksAreHeldBackWhileASeekIsPending() async throws {
+    @Test func `ticks are held back while A seek is pending`() async throws {
         let rig = makeEngineRig()
-        load(rig, session: 3, path: try rig.installAudio())
+        try load(rig, session: 3, path: rig.installAudio())
         try await waitUntil { rig.manager.pendingSeeks == 0 }
 
         // A seek is landing: the engine still reports the old spot, which would snap the
@@ -86,10 +87,10 @@ private func failureNotification(for item: AVPlayerItem?, message: String?) {
         #expect(ticks(rig) == [[3, 1]])
     }
 
-    @Test func everySeekIsAccountedForOnceItLands() async throws {
+    @Test func `every seek is accounted for once it lands`() async throws {
         let rig = makeEngineRig()
         // A load seeks to where to start; so do explicit seeks, some of them overlapping.
-        load(rig, session: 3, path: try rig.installAudio(), start: 1)
+        try load(rig, session: 3, path: rig.installAudio(), start: 1)
         _ = rig.manager.perform(.seek(secs: 1))
         _ = rig.manager.perform(.seek(secs: 0))
         _ = rig.manager.perform(.seek(secs: 1))
@@ -101,9 +102,9 @@ private func failureNotification(for item: AVPlayerItem?, message: String?) {
         #expect(rig.manager.pendingSeeks == 0)
     }
 
-    @Test func noTickIsReportedWhileNotPlaying() async throws {
+    @Test func `no tick is reported while not playing`() async throws {
         let rig = makeEngineRig()
-        load(rig, session: 3, path: try rig.installAudio())
+        try load(rig, session: 3, path: rig.installAudio())
         try await waitUntil { rig.manager.pendingSeeks == 0 }
 
         rig.manager.reportTick(seconds: 5, isPlaying: false)
@@ -111,7 +112,7 @@ private func failureNotification(for item: AVPlayerItem?, message: String?) {
         #expect(ticks(rig).isEmpty)
     }
 
-    @Test func noTickIsReportedWithNothingLoaded() {
+    @Test func `no tick is reported with nothing loaded`() {
         let rig = makeEngineRig()
 
         rig.manager.reportTick(seconds: 5, isPlaying: true)
@@ -119,9 +120,9 @@ private func failureNotification(for item: AVPlayerItem?, message: String?) {
         #expect(ticks(rig).isEmpty)
     }
 
-    @Test func noTickIsReportedAfterTheItemIsUnloaded() async throws {
+    @Test func `no tick is reported after the item is unloaded`() async throws {
         let rig = makeEngineRig()
-        load(rig, session: 3, path: try rig.installAudio())
+        try load(rig, session: 3, path: rig.installAudio())
         try await waitUntil { rig.manager.pendingSeeks == 0 }
         _ = rig.manager.perform(.stop)
 
@@ -130,9 +131,9 @@ private func failureNotification(for item: AVPlayerItem?, message: String?) {
         #expect(ticks(rig).isEmpty)
     }
 
-    @Test func aPositionThatIsNotATimeIsNotReported() async throws {
+    @Test func `a position that is not A time is not reported`() async throws {
         let rig = makeEngineRig()
-        load(rig, session: 3, path: try rig.installAudio())
+        try load(rig, session: 3, path: rig.installAudio())
         try await waitUntil { rig.manager.pendingSeeks == 0 }
 
         for bad in [Double.nan, .infinity, -1, 1e300] {
@@ -147,16 +148,18 @@ private func failureNotification(for item: AVPlayerItem?, message: String?) {
     /// The (session, seconds) durations the core was sent.
     private func durations(_ rig: EngineRig) -> [[UInt32]] {
         rig.log.events.compactMap {
-            if case let .playerDuration(session, secs) = $0 { return [session, secs] }
+            if case let .playerDuration(session, secs) = $0 {
+                return [session, secs]
+            }
             return nil
         }
     }
 
-    @Test func aDurationThatBecomesKnownLaterIsReported() async throws {
+    @Test func `a duration that becomes known later is reported`() async throws {
         // A stream can be ready to play while its length is still unknown, and learn it
         // without another status change.
         let rig = makeEngineRig()
-        load(rig, session: 3, path: try rig.installAudio())
+        try load(rig, session: 3, path: rig.installAudio())
         try await waitUntil { durations(rig).contains([3, 1]) }
 
         rig.manager.reportDuration(95.4, session: 3)
@@ -164,9 +167,9 @@ private func failureNotification(for item: AVPlayerItem?, message: String?) {
         #expect(durations(rig).contains([3, 95]))
     }
 
-    @Test func aDurationThatChangesIsReportedAgain() async throws {
+    @Test func `a duration that changes is reported again`() async throws {
         let rig = makeEngineRig()
-        load(rig, session: 3, path: try rig.installAudio())
+        try load(rig, session: 3, path: rig.installAudio())
         try await waitUntil { durations(rig).contains([3, 1]) }
 
         rig.manager.reportDuration(60, session: 3)
@@ -175,9 +178,9 @@ private func failureNotification(for item: AVPlayerItem?, message: String?) {
         #expect(durations(rig).filter { $0 == [3, 60] || $0 == [3, 61] }.count == 2)
     }
 
-    @Test func theSameDurationIsNotSentTwice() async throws {
+    @Test func `the same duration is not sent twice`() async throws {
         let rig = makeEngineRig()
-        load(rig, session: 3, path: try rig.installAudio())
+        try load(rig, session: 3, path: rig.installAudio())
         try await waitUntil { durations(rig).contains([3, 1]) }
 
         rig.manager.reportDuration(60, session: 3)
@@ -187,9 +190,9 @@ private func failureNotification(for item: AVPlayerItem?, message: String?) {
         #expect(durations(rig).filter { $0 == [3, 60] }.count == 1)
     }
 
-    @Test func aDurationTheEngineDoesNotYetKnowIsNotReported() async throws {
+    @Test func `a duration the engine does not yet know is not reported`() async throws {
         let rig = makeEngineRig()
-        load(rig, session: 3, path: try rig.installAudio())
+        try load(rig, session: 3, path: rig.installAudio())
         try await waitUntil { durations(rig).contains([3, 1]) }
         let before = durations(rig).count
 
@@ -200,7 +203,7 @@ private func failureNotification(for item: AVPlayerItem?, message: String?) {
         #expect(durations(rig).count == before)
     }
 
-    @Test func aDurationForAReplacedLoadIsIgnored() throws {
+    @Test func `a duration for A replaced load is ignored`() throws {
         let rig = makeEngineRig()
         let path = try rig.installAudio()
         load(rig, session: 1, path: path)
@@ -211,7 +214,7 @@ private func failureNotification(for item: AVPlayerItem?, message: String?) {
         #expect(!durations(rig).contains([1, 77]))
     }
 
-    @Test func aNewLoadMayReportTheSameDurationAgain() async throws {
+    @Test func `a new load may report the same duration again`() async throws {
         let rig = makeEngineRig()
         let path = try rig.installAudio()
         load(rig, session: 1, path: path)
@@ -224,27 +227,27 @@ private func failureNotification(for item: AVPlayerItem?, message: String?) {
 
     // MARK: - End of the file and failures
 
-    @Test func theEndOfTheFileIsReportedWithItsSession() throws {
+    @Test func `the end of the file is reported with its session`() throws {
         let rig = makeEngineRig()
-        load(rig, session: 4, path: try rig.installAudio())
+        try load(rig, session: 4, path: rig.installAudio())
 
         endNotification(for: rig.manager.loadedItem)
 
         #expect(rig.log.events.contains(.playerEnded(session: 4)))
     }
 
-    @Test func aFailureMidPlayIsReportedWithTheSystemsMessage() throws {
+    @Test func `a failure mid play is reported with the systems message`() throws {
         let rig = makeEngineRig()
-        load(rig, session: 4, path: try rig.installAudio())
+        try load(rig, session: 4, path: rig.installAudio())
 
         failureNotification(for: rig.manager.loadedItem, message: "network lost")
 
         #expect(rig.log.events.contains(.playerFailed(session: 4, message: "network lost")))
     }
 
-    @Test func aFailureWithNoMessageStillSaysSomething() throws {
+    @Test func `a failure with no message still says something`() throws {
         let rig = makeEngineRig()
-        load(rig, session: 4, path: try rig.installAudio())
+        try load(rig, session: 4, path: rig.installAudio())
 
         failureNotification(for: rig.manager.loadedItem, message: nil)
 
@@ -253,13 +256,15 @@ private func failureNotification(for item: AVPlayerItem?, message: String?) {
         ))
     }
 
-    @Test func aFileTheEngineCantOpenIsReportedUnusable() async throws {
+    @Test func `a file the engine cant open is reported unusable`() async throws {
         let rig = makeEngineRig()
-        load(rig, session: 6, path: try rig.installGarbage())
+        try load(rig, session: 6, path: rig.installGarbage())
 
         try await waitUntil {
             rig.log.events.contains {
-                if case let .playerMediaUnusable(session, _) = $0 { return session == 6 }
+                if case let .playerMediaUnusable(session, _) = $0 {
+                    return session == 6
+                }
                 return false
             }
         }
@@ -267,7 +272,7 @@ private func failureNotification(for item: AVPlayerItem?, message: String?) {
 
     // MARK: - Items that are no longer current
 
-    @Test func theEndOfAReplacedItemIsIgnored() throws {
+    @Test func `the end of A replaced item is ignored`() throws {
         let rig = makeEngineRig()
         let path = try rig.installAudio()
         load(rig, session: 1, path: path)
@@ -281,9 +286,9 @@ private func failureNotification(for item: AVPlayerItem?, message: String?) {
         #expect(rig.log.events.contains(.playerEnded(session: 2)))
     }
 
-    @Test func theEndOfAnUnloadedItemIsIgnored() throws {
+    @Test func `the end of an unloaded item is ignored`() throws {
         let rig = makeEngineRig()
-        load(rig, session: 5, path: try rig.installAudio())
+        try load(rig, session: 5, path: rig.installAudio())
         let item = rig.manager.loadedItem
         _ = rig.manager.perform(.stop)
 
@@ -294,7 +299,7 @@ private func failureNotification(for item: AVPlayerItem?, message: String?) {
         #expect(!rig.log.events.contains(.playerFailed(session: 5, message: "late")))
     }
 
-    @Test func theEndOfAnItemUnloadedByAFailedLoadIsIgnored() throws {
+    @Test func `the end of an item unloaded by A failed load is ignored`() throws {
         let rig = makeEngineRig()
         let path = try rig.installAudio()
         load(rig, session: 7, path: path)

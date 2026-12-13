@@ -22,6 +22,7 @@ swiftformat = { version = "0.62.1", os = ["macos"] }
 # mise-tasks/ are not templated; they read scripts/ios-env.sh instead.
 [vars]
 ios_swift_dir = "iOS/Pollux"
+ios_swift_tests_dir = "iOS/PolluxTests"
 
 # ── Tasks ─────────────────────────────────────────────────────────────────────
 # Run with `mise run <task>`; list them with `mise tasks`. Short tasks live here, the
@@ -100,13 +101,13 @@ description = "Swift lint and format check"
 run = [{ task = "swift-lint" }, { task = "swift-format-check" }]
 
 [tasks.swift-lint]
-run = "swiftlint lint --strict {{vars.ios_swift_dir}}"
+run = "swiftlint lint --strict {{vars.ios_swift_dir}} {{vars.ios_swift_tests_dir}}"
 
 [tasks.swift-format]
-run = "swiftformat {{vars.ios_swift_dir}}"
+run = "swiftformat {{vars.ios_swift_dir}} {{vars.ios_swift_tests_dir}}"
 
 [tasks.swift-format-check]
-run = "swiftformat --lint {{vars.ios_swift_dir}}"
+run = "swiftformat --lint {{vars.ios_swift_dir}} {{vars.ios_swift_tests_dir}}"
 
 [tasks.swift-clean]
 run = [{ task = "xcode-clean" }, { task = "swift-generated-clean" }]
