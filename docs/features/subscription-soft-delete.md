@@ -30,9 +30,9 @@ A "Delete now" button is available for users who want immediate hard deletion.
 
 ## Playlists, hand-picked episodes and pins
 
-What a soft delete keeps, what happens to playlists, hand-picked episodes, pins and settings during the grace period, and what stays after a hard delete are in [[ADR-0066 Unsubscribing is soft, and a resubscribe within 30 days restores everything]] (draft). In short: a resubscribe in time restores everything, pins included. *Not built yet; this is for when soft-delete is built.*
+What a soft delete keeps, what happens to playlists, hand-picked episodes, pins and settings during the grace period, and what stays after a hard delete are in [[ADR-0066 Unsubscribing is soft, and a resubscribe within 30 days restores everything]]. In short: a resubscribe in time restores everything, pins included, except queue entries, which are dropped at once. *Not built yet; this is for when soft-delete is built.*
 
-- *Still to settle:* pending queue entries for the show's episodes ([[subscription-unsubscribe]]), kept or dropped during the grace period.
+- Queue entries for the show's episodes are dropped when the show is unsubscribed, and are not restored by a resubscribe ([[subscription-unsubscribe]]). Someone who unsubscribes can queue an episode again.
 
 ## User stories
 
