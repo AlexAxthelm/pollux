@@ -1,8 +1,7 @@
 import App
 import Foundation
-import Testing
-
 @testable import Pollux
+import Testing
 
 // MARK: - Helpers
 
@@ -44,7 +43,7 @@ private func makeManager(clock: TestClock) throws -> DatabaseManager {
 private func makeSubscription(id: String = "sub-1") -> Subscription {
     Subscription(
         id: id, feedUrl: "https://example.com/\(id).rss", title: "Podcast", artworkUrl: nil, description: nil,
-        lastRefreshed: 1_000, createdAt: 1_000, etag: nil, lastModified: nil,
+        lastRefreshed: 1000, createdAt: 1000, etag: nil, lastModified: nil,
         lastRefreshError: nil, retryAfterUntil: nil,
     )
 }
@@ -70,7 +69,10 @@ private func refresh(_ db: DatabaseManager, feedGuids: [String], subscriptionId:
     ))
 }
 
-private func statuses(_ db: DatabaseManager, subscriptionId: String = "sub-1") async throws -> [String: DownloadStatus] {
+private func statuses(
+    _ db: DatabaseManager,
+    subscriptionId: String = "sub-1",
+) async throws -> [String: DownloadStatus] {
     let result = try await db.execute(.listEpisodesBySubscription(subscriptionId: subscriptionId))
     guard case let .episodes(rows) = result else {
         Issue.record("Expected .episodes, got \(result)")
@@ -108,7 +110,7 @@ private func seeded(_ guids: [String] = ["keep", "gone"]) async throws -> (Datab
 
 @Suite("Removed from feed")
 struct RemovedFromFeedTests {
-    @Test func theFirstMissNeverFlagsAnEpisode() async throws {
+    @Test func `the first miss never flags an episode`() async throws {
         // One truncated or stale response must not mark most of a feed removed.
         let (db, _) = try await seeded()
 
@@ -117,7 +119,7 @@ struct RemovedFromFeedTests {
         #expect(try await statuses(db)["gone"] == .notDownloaded)
     }
 
-    @Test func manyRefreshesInsideTheGraceWindowDoNotFlag() async throws {
+    @Test func `many refreshes inside the grace window do not flag`() async throws {
         // The scenario behind the time-based rule: a stale CDN cache serves the same bad
         // feed for a while and the user pulls to refresh again and again. A refresh
         // *count* would be reached in minutes; elapsed time is not.
@@ -133,7 +135,7 @@ struct RemovedFromFeedTests {
         #expect(try await statuses(db)["gone"] == .notDownloaded)
     }
 
-    @Test func anEpisodeStillMissingAfterTheGraceWindowIsFlagged() async throws {
+    @Test func `an episode still missing after the grace window is flagged`() async throws {
         let (db, clock) = try await seeded()
         try await refresh(db, feedGuids: ["keep"])
 
@@ -146,14 +148,14 @@ struct RemovedFromFeedTests {
         #expect(rows.count == 2, "rows are kept, only flagged")
     }
 
-    @Test func anUnchangedFeedFlagsAnAbsenceThatOutlastedTheGracePeriod() async throws {
+    @Test func `an unchanged feed flags an absence that outlasted the grace period`() async throws {
         // A body omits `gone` once, then the feed stops changing and every refresh is a
         // 304. Nothing but the 304 can ever finish the job.
         let (db, clock) = try await seeded()
         try await refresh(db, feedGuids: ["keep"])
 
         clock.advance(hours: grace)
-        let flagged = try await unchangedRefresh(db, now: 2_000)
+        let flagged = try await unchangedRefresh(db, now: 2000)
 
         #expect(flagged == 1)
         let rows = try await statuses(db)
@@ -161,25 +163,25 @@ struct RemovedFromFeedTests {
         #expect(rows["keep"] == .notDownloaded)
     }
 
-    @Test func anUnchangedFeedInsideTheGraceWindowFlagsNothing() async throws {
+    @Test func `an unchanged feed inside the grace window flags nothing`() async throws {
         let (db, clock) = try await seeded()
         try await refresh(db, feedGuids: ["keep"])
 
         clock.advance(hours: grace - 1)
-        let flagged = try await unchangedRefresh(db, now: 2_000)
+        let flagged = try await unchangedRefresh(db, now: 2000)
 
         #expect(flagged == 0)
         #expect(try await statuses(db)["gone"] == .notDownloaded)
     }
 
-    @Test func anUnchangedFeedNeverStartsAClock() async throws {
+    @Test func `an unchanged feed never starts A clock`() async throws {
         // No body was compared, so no episode is known to be missing. Had the 304 started
         // clocks, the second one (a full grace period later) would flag everything.
         let (db, clock) = try await seeded()
 
-        try await unchangedRefresh(db, now: 2_000)
+        try await unchangedRefresh(db, now: 2000)
         clock.advance(hours: grace)
-        let flagged = try await unchangedRefresh(db, now: 3_000)
+        let flagged = try await unchangedRefresh(db, now: 3000)
 
         #expect(flagged == 0)
         let rows = try await statuses(db)
@@ -187,7 +189,7 @@ struct RemovedFromFeedTests {
         #expect(rows["gone"] == .notDownloaded)
     }
 
-    @Test func aFailedRefreshDoesNotConfirmAbsences() async throws {
+    @Test func `a failed refresh does not confirm absences`() async throws {
         // Only a 304 says the stored list still matches the server. A 500 or a 429 says
         // nothing, so it must not flag even if the grace period has passed.
         let (db, clock) = try await seeded()
@@ -195,7 +197,7 @@ struct RemovedFromFeedTests {
 
         clock.advance(hours: grace)
         let result = try await db.execute(.updateRefreshState(
-            subscriptionId: "sub-1", lastRefreshed: nil, lastRefreshError: "HTTP 500", retryAfterUntil: 9_999,
+            subscriptionId: "sub-1", lastRefreshed: nil, lastRefreshError: "HTTP 500", retryAfterUntil: 9999,
         ))
 
         guard case let .episodesRemoved(count) = result else {
@@ -206,7 +208,7 @@ struct RemovedFromFeedTests {
         #expect(try await statuses(db)["gone"] == .notDownloaded)
     }
 
-    @Test func theBoundaryIsExactlyTheGracePeriod() async throws {
+    @Test func `the boundary is exactly the grace period`() async throws {
         let (db, clock) = try await seeded()
         try await refresh(db, feedGuids: ["keep"])
 
@@ -219,7 +221,7 @@ struct RemovedFromFeedTests {
         #expect(try await statuses(db)["gone"] == .removedFromFeed, "exactly the grace period")
     }
 
-    @Test func failedEpisodesAreFlaggedToo() async throws {
+    @Test func `failed episodes are flagged too`() async throws {
         let clock = TestClock()
         let db = try makeManager(clock: clock)
         try await db.execute(.upsertSubscription(makeSubscription()))
@@ -233,7 +235,7 @@ struct RemovedFromFeedTests {
         #expect(try await statuses(db)["f"] == .removedFromFeed)
     }
 
-    @Test func aTruncatedResponseFollowedByTheFullFeedFlagsNothing() async throws {
+    @Test func `a truncated response followed by the full feed flags nothing`() async throws {
         let all = ["a", "b", "c", "d", "e"]
         let (db, clock) = try await seeded(all)
 
@@ -246,7 +248,7 @@ struct RemovedFromFeedTests {
         #expect(try await statuses(db).values.allSatisfy { $0 == .notDownloaded })
     }
 
-    @Test func reappearingRestartsTheClock() async throws {
+    @Test func `reappearing restarts the clock`() async throws {
         // Missing, present, missing is two separate absences, not one long one.
         let (db, clock) = try await seeded(["keep", "flaky"])
 
@@ -265,7 +267,7 @@ struct RemovedFromFeedTests {
         #expect(try await statuses(db)["flaky"] == .removedFromFeed)
     }
 
-    @Test func aFeedThatOnlyShowsItsLatestEpisodeStillFlagsTheOlderOnes() async throws {
+    @Test func `a feed that only shows its latest episode still flags the older ones`() async throws {
         // A "latest only" feed really has dropped everything else; the grace period only
         // delays flagging those, it must not prevent it.
         let (db, clock) = try await seeded(["old-1", "old-2"])
@@ -280,7 +282,7 @@ struct RemovedFromFeedTests {
         #expect(rows["newest"] == .notDownloaded)
     }
 
-    @Test func downloadedAndInFlightEpisodesAreSpared() async throws {
+    @Test func `downloaded and in flight episodes are spared`() async throws {
         let clock = TestClock()
         let db = try makeManager(clock: clock)
         try await db.execute(.upsertSubscription(makeSubscription()))
@@ -298,7 +300,7 @@ struct RemovedFromFeedTests {
         #expect(rows["active"] == .downloading)
     }
 
-    @Test func aDeletedDownloadOfALongMissingEpisodeIsFlaggedOnTheNextRefresh() async throws {
+    @Test func `a deleted download of A long missing episode is flagged on the next refresh`() async throws {
         // The clock keeps running for episodes that are exempt from flagging, so once the
         // file is deleted and the row is eligible again, the next refresh flags it.
         let clock = TestClock()
@@ -318,7 +320,7 @@ struct RemovedFromFeedTests {
         #expect(try await statuses(db)["e1"] == .removedFromFeed)
     }
 
-    @Test func anEmptyResponseNeitherFlagsNorStartsTheClock() async throws {
+    @Test func `an empty response neither flags nor starts the clock`() async throws {
         let (db, clock) = try await seeded()
 
         try await db.execute(.upsertFeedWithEpisodes(subscription: makeSubscription(), episodes: []))
@@ -332,7 +334,7 @@ struct RemovedFromFeedTests {
         #expect(try await statuses(db)["gone"] == .notDownloaded, "only 1h since the first real miss")
     }
 
-    @Test func aClockStartedInTheFutureIsRestartedNotTrusted() async throws {
+    @Test func `a clock started in the future is restarted not trusted`() async throws {
         // The wall clock was ahead when the miss was recorded and has since been
         // corrected. The stale future timestamp must be replaced, not honoured.
         let (db, clock) = try await seeded()
@@ -348,7 +350,7 @@ struct RemovedFromFeedTests {
         #expect(try await statuses(db)["gone"] == .removedFromFeed)
     }
 
-    @Test func reappearingBecomesAvailableAgainAndClearsTheClock() async throws {
+    @Test func `reappearing becomes available again and clears the clock`() async throws {
         let (db, clock) = try await seeded()
         try await refresh(db, feedGuids: ["keep"])
         clock.advance(hours: grace)
@@ -366,7 +368,7 @@ struct RemovedFromFeedTests {
         #expect(try await statuses(db)["gone"] == .notDownloaded)
     }
 
-    @Test func clocksAreScopedToTheirOwnSubscription() async throws {
+    @Test func `clocks are scoped to their own subscription`() async throws {
         // Reconciling one feed must not touch another feed's episodes.
         let (db, clock) = try await seeded()
         try await db.execute(.upsertSubscription(makeSubscription(id: "sub-2")))

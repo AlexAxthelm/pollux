@@ -102,7 +102,9 @@ struct SettingsStorageTests {
         _ = try await db.execute(.saveSettings(scope: .global, json: #"{"skip_back_secs":20}"#))
         #expect(try await loadedJSON(db, .playlist("p")) == json)
 
-        _ = try await db.execute(.savePlaylist(StoredPlaylist(id: "p", name: "P", sources: [], rules: [], unreadSources: [])))
+        _ = try await db.execute(
+            .savePlaylist(StoredPlaylist(id: "p", name: "P", sources: [], rules: [], unreadSources: [])),
+        )
         _ = try await db.execute(.deletePlaylist(id: "p"))
 
         #expect(try await loadedJSON(db, .playlist("p")) == nil)

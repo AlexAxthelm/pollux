@@ -1,8 +1,7 @@
 import App
 import Foundation
-import Testing
-
 @testable import Pollux
+import Testing
 
 // The lock-screen card runs its own clock from an elapsed time and a rate. Rewriting it
 // resets that clock, so it should be rewritten only when the card's content changes or the
@@ -38,12 +37,12 @@ private func needsPublishing(_ current: PlayerView, since last: NowPlayingPublic
     NowPlayingPolicy.needsPublishing(current, since: last, now: time)
 }
 
-@Suite struct NowPlayingPolicyTests {
-    @Test func theFirstStateIsPublished() {
+struct NowPlayingPolicyTests {
+    @Test func `the first state is published`() {
         #expect(needsPublishing(player(), since: nil, at: 1000))
     }
 
-    @Test func ordinaryPlaybackNeverRewritesTheCard() {
+    @Test func `ordinary playback never rewrites the card`() {
         // A tick a second for ten minutes: the playhead keeps pace with the card's clock.
         let first = player(position: 100)
         let last = published(first, at: 1000)
@@ -54,14 +53,14 @@ private func needsPublishing(_ current: PlayerView, since last: NowPlayingPublic
         }
     }
 
-    @Test func aWholeSecondOfJitterIsTolerated() {
+    @Test func `a whole second of jitter is tolerated`() {
         // The core reports truncated whole seconds, so a tick can lag the clock by up to one.
         let last = published(player(position: 100), at: 1000)
         #expect(!needsPublishing(player(position: 101), since: last, at: 1002.9))
         #expect(!needsPublishing(player(position: 103), since: last, at: 1002.1))
     }
 
-    @Test func pausingAndResumingRewriteTheCard() {
+    @Test func `pausing and resuming rewrite the card`() {
         let playing = published(player(playing: true))
         #expect(needsPublishing(player(playing: false), since: playing, at: 1005))
 
@@ -69,7 +68,7 @@ private func needsPublishing(_ current: PlayerView, since last: NowPlayingPublic
         #expect(needsPublishing(player(playing: true), since: paused, at: 1005))
     }
 
-    @Test func aSkipOrSeekRewritesTheCard() {
+    @Test func `a skip or seek rewrites the card`() {
         let last = published(player(position: 100), at: 1000)
         // +30 skip a second later.
         #expect(needsPublishing(player(position: 131), since: last, at: 1001))
@@ -77,7 +76,7 @@ private func needsPublishing(_ current: PlayerView, since last: NowPlayingPublic
         #expect(needsPublishing(player(position: 86), since: last, at: 1001))
     }
 
-    @Test func aStallRewritesTheCardOnceTheGapIsNoticeable() {
+    @Test func `a stall rewrites the card once the gap is noticeable`() {
         // Buffering: the player says it is playing but the position stands still, so the
         // card's clock runs ahead of it.
         let last = published(player(position: 100), at: 1000)
@@ -85,17 +84,17 @@ private func needsPublishing(_ current: PlayerView, since last: NowPlayingPublic
         #expect(needsPublishing(player(position: 100), since: last, at: 1005))
     }
 
-    @Test func aPausedCardIsLeftAloneHoweverLongItStays() {
+    @Test func `a paused card is left alone however long it stays`() {
         let last = published(player(position: 100, playing: false), at: 1000)
         #expect(!needsPublishing(player(position: 100, playing: false), since: last, at: 50000))
     }
 
-    @Test func scrubbingWhilePausedRewritesTheCard() {
+    @Test func `scrubbing while paused rewrites the card`() {
         let last = published(player(position: 100, playing: false), at: 1000)
         #expect(needsPublishing(player(position: 400, playing: false), since: last, at: 1010))
     }
 
-    @Test func contentChangesRewriteTheCard() {
+    @Test func `content changes rewrite the card`() {
         let last = published(player())
         // The real duration arrives once the engine has loaded the file.
         #expect(needsPublishing(player(duration: 3639), since: last, at: 1001))
@@ -105,7 +104,7 @@ private func needsPublishing(_ current: PlayerView, since last: NowPlayingPublic
         #expect(needsPublishing(player(skipBack: 10), since: last, at: 1001))
     }
 
-    @Test func thingsTheCardDoesNotShowAreIgnored() {
+    @Test func `things the card does not show are ignored`() {
         let last = published(player())
         #expect(!needsPublishing(player(position: 101, error: "Couldn't start audio"), since: last, at: 1001))
     }

@@ -1,8 +1,7 @@
 import App
 import Foundation
-import Testing
-
 @testable import Pollux
+import Testing
 
 // MARK: - Helpers
 
@@ -17,7 +16,7 @@ private let feedUrl = "https://example.com/feed.rss"
 private func makeSubscription(
     id: String = "sub-1",
     etag: String? = nil,
-    lastModified: String? = nil
+    lastModified: String? = nil,
 ) -> Subscription {
     Subscription(
         id: id,
@@ -25,12 +24,12 @@ private func makeSubscription(
         title: "Podcast",
         artworkUrl: nil,
         description: nil,
-        lastRefreshed: 1_000,
-        createdAt: 1_000,
+        lastRefreshed: 1000,
+        createdAt: 1000,
         etag: etag,
         lastModified: lastModified,
         lastRefreshError: nil,
-        retryAfterUntil: nil
+        retryAfterUntil: nil,
     )
 }
 
@@ -38,7 +37,7 @@ private func makeEpisode(
     id: String,
     guid: String,
     downloadStatus: DownloadStatus = .notDownloaded,
-    fileSizeBytes: UInt64? = nil
+    fileSizeBytes: UInt64? = nil,
 ) -> Episode {
     Episode(
         id: id,
@@ -55,7 +54,7 @@ private func makeEpisode(
         downloadStatus: downloadStatus,
         isFlagged: false,
         fileSizeBytes: fileSizeBytes,
-        localPath: nil
+        localPath: nil,
     )
 }
 
@@ -79,7 +78,7 @@ private func subscription(_ db: DatabaseManager) async throws -> Subscription? {
 
 @Suite("Refresh storage")
 struct RefreshStorageTests {
-    @Test func validatorsRoundTripThroughUpsert() async throws {
+    @Test func `validators round trip through upsert`() async throws {
         let db = try makeManager()
         let saved = try await db.execute(.upsertFeedWithEpisodes(
             subscription: makeSubscription(etag: "\"v1\"", lastModified: "Wed, 01 Oct 2026 00:00:00 GMT"),
@@ -93,23 +92,23 @@ struct RefreshStorageTests {
         #expect(sub.lastModified == "Wed, 01 Oct 2026 00:00:00 GMT")
     }
 
-    @Test func updateRefreshState_recordsFailureAndKeepsTimestamp() async throws {
+    @Test func `update refresh state records failure and keeps timestamp`() async throws {
         let db = try makeManager()
         try await db.execute(.upsertSubscription(makeSubscription(etag: "\"v1\"")))
 
         try await db.execute(.updateRefreshState(
             subscriptionId: "sub-1", lastRefreshed: nil,
-            lastRefreshError: "HTTP 500", retryAfterUntil: 9_999,
+            lastRefreshError: "HTTP 500", retryAfterUntil: 9999,
         ))
 
         let sub = try #require(try await subscription(db))
         #expect(sub.lastRefreshError == "HTTP 500")
-        #expect(sub.retryAfterUntil == 9_999)
-        #expect(sub.lastRefreshed == 1_000, "a failure must not move last_refreshed")
+        #expect(sub.retryAfterUntil == 9999)
+        #expect(sub.lastRefreshed == 1000, "a failure must not move last_refreshed")
         #expect(sub.etag == "\"v1\"", "validators survive a failed refresh")
     }
 
-    @Test func updateRefreshState_successClearsFailure() async throws {
+    @Test func `update refresh state success clears failure`() async throws {
         let db = try makeManager()
         try await db.execute(.upsertSubscription(makeSubscription()))
         try await db.execute(.updateRefreshState(
@@ -118,50 +117,50 @@ struct RefreshStorageTests {
         ))
 
         try await db.execute(.updateRefreshState(
-            subscriptionId: "sub-1", lastRefreshed: 2_000,
+            subscriptionId: "sub-1", lastRefreshed: 2000,
             lastRefreshError: nil, retryAfterUntil: nil,
         ))
 
         let sub = try #require(try await subscription(db))
-        #expect(sub.lastRefreshed == 2_000)
+        #expect(sub.lastRefreshed == 2000)
         #expect(sub.lastRefreshError == nil)
         #expect(sub.retryAfterUntil == nil)
     }
 
-    @Test func refreshKeepsRealSizeOfDownloadedEpisode() async throws {
+    @Test func `refresh keeps real size of downloaded episode`() async throws {
         let db = try makeManager()
         try await db.execute(.upsertSubscription(makeSubscription()))
-        try await db.execute(.upsertEpisode(makeEpisode(id: "e1", guid: "g1", fileSizeBytes: 1_000)))
+        try await db.execute(.upsertEpisode(makeEpisode(id: "e1", guid: "g1", fileSizeBytes: 1000)))
         try await db.execute(.updateDownloadState(
-            episodeId: "e1", status: .downloaded, localPath: "e1.mp3", sizeBytes: 4_321,
+            episodeId: "e1", status: .downloaded, localPath: "e1.mp3", sizeBytes: 4321,
         ))
 
         // The refreshed feed advertises a different <enclosure length>.
         try await db.execute(.upsertFeedWithEpisodes(
             subscription: makeSubscription(),
-            episodes: [makeEpisode(id: "x", guid: "g1", fileSizeBytes: 9_999)],
+            episodes: [makeEpisode(id: "x", guid: "g1", fileSizeBytes: 9999)],
         ))
 
-        let ep = try #require(try await episodes(db)["g1"])
-        #expect(ep.fileSizeBytes == 4_321, "on-disk size wins over the feed's advertised length")
-        #expect(ep.downloadStatus == .downloaded)
-        #expect(ep.localPath == "e1.mp3")
+        let episode = try #require(try await episodes(db)["g1"])
+        #expect(episode.fileSizeBytes == 4321, "on-disk size wins over the feed's advertised length")
+        #expect(episode.downloadStatus == .downloaded)
+        #expect(episode.localPath == "e1.mp3")
     }
 
-    @Test func refreshStillUpdatesAdvertisedSizeWhenNotDownloaded() async throws {
+    @Test func `refresh still updates advertised size when not downloaded`() async throws {
         let db = try makeManager()
         try await db.execute(.upsertSubscription(makeSubscription()))
-        try await db.execute(.upsertEpisode(makeEpisode(id: "e1", guid: "g1", fileSizeBytes: 1_000)))
+        try await db.execute(.upsertEpisode(makeEpisode(id: "e1", guid: "g1", fileSizeBytes: 1000)))
 
         try await db.execute(.upsertFeedWithEpisodes(
             subscription: makeSubscription(),
-            episodes: [makeEpisode(id: "x", guid: "g1", fileSizeBytes: 2_000)],
+            episodes: [makeEpisode(id: "x", guid: "g1", fileSizeBytes: 2000)],
         ))
 
-        #expect(try await episodes(db)["g1"]?.fileSizeBytes == 2_000)
+        #expect(try await episodes(db)["g1"]?.fileSizeBytes == 2000)
     }
 
-    @Test func reappearingEpisodeBecomesAvailableAgain() async throws {
+    @Test func `reappearing episode becomes available again`() async throws {
         let db = try makeManager()
         try await db.execute(.upsertSubscription(makeSubscription()))
         try await db.execute(.upsertEpisode(makeEpisode(id: "e1", guid: "g1", downloadStatus: .removedFromFeed)))
@@ -174,7 +173,7 @@ struct RefreshStorageTests {
         #expect(try await episodes(db)["g1"]?.downloadStatus == .notDownloaded)
     }
 
-    @Test func successfulUpsertClearsPriorFailure() async throws {
+    @Test func `successful upsert clears prior failure`() async throws {
         let db = try makeManager()
         try await db.execute(.upsertSubscription(makeSubscription()))
         try await db.execute(.updateRefreshState(
