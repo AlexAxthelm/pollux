@@ -16,8 +16,8 @@ related:
 but the move-on is built twice: `playlist_successor` asks the resolver what follows the finished episode, and
 `show_successor` sorts the show's rows itself by Episode order and picks Play next or From the top. Only the
 ordering is shared (`EpisodeSortOrder::compare`, which keeps the show page and playback in step). The pick
-(finished episode counts as played, nothing after it ends playback) exists in both. The review in round 7
-asked why the show does not use the resolver, and the reasons given at the time were weaker than they sounded.
+(finished episode counts as played, nothing after it ends playback) exists in both. The reasons for the split were not recorded when
+`show_successor` was built, and the ones that came to mind later were weaker than they sounded.
 
 The same split shows in what pressing Play records. An episode played from a show has `EpisodeSource::Subscription`
 and one played from a playlist has `EpisodeSource::Playlist`, so playback has two kinds of context.
@@ -39,7 +39,7 @@ Keep the dedicated path for this branch. Revisit it as its own change, with one 
 - Things to settle before the second shape:
   - **Ordering must stay one thing.** The show page sorts `EpisodeSummary` rows with `compare`. Either the
     synthetic playlist's sort calls `compare`, or the page lists from the resolver too. Two implementations is
-    the 06-03 bug again.
+    the bug of a page and its playback sorting ties differently again.
   - **Title A to Z has no rule.** Newest first is the natural order and oldest first is Sort by age. A title
     sort needs a new `PlaylistRule` variant (rules UI, Swift types, ADR-0047) or an ordering the resolver
     uses internally and the editor never shows.

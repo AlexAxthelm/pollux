@@ -43,18 +43,24 @@ struct PlaylistSettingsSection: View {
                         .font(.caption)
                         .foregroundStyle(themeColors.secondaryText)
                 }
-                PlaybackSettingsRows(
-                    settings: editor.settings,
-                    unsetLabel: "Follows each source",
-                    resetTitle: "Reset to follow each source",
-                    showAdvanced: advancedShown,
-                    onChange: { core.update(.setPlaylistDraftSetting($0)) },
-                )
-                NextEpisodeRow(
-                    setting: editor.settings.nextEpisode,
-                    unsetLabel: "(inherited from library)",
-                    onChange: { core.update(.setPlaylistDraftSetting(.nextEpisode($0))) },
-                )
+                // Only the controls are held until the saved settings are known: the group itself
+                // stays open-able, so the explanation above them can be read, including after a
+                // failed read.
+                Group {
+                    PlaybackSettingsRows(
+                        settings: editor.settings,
+                        unsetLabel: "Follows each source",
+                        resetTitle: "Reset to follow each source",
+                        showAdvanced: advancedShown,
+                        onChange: { core.update(.setPlaylistDraftSetting($0)) },
+                    )
+                    NextEpisodeRow(
+                        setting: editor.settings.nextEpisode,
+                        unsetLabel: "(inherited from library)",
+                        onChange: { core.update(.setPlaylistDraftSetting(.nextEpisode($0))) },
+                    )
+                }
+                .disabled(!editor.settingsKnown)
             } label: {
                 HStack {
                     Text("Settings")
@@ -69,7 +75,7 @@ struct PlaylistSettingsSection: View {
             }
             .foregroundStyle(themeColors.text)
         }
-        .disabled(editor.saving || !editor.settingsKnown)
+        .disabled(editor.saving)
         // The saved settings arriving can bring a customised advanced value, which is never hidden.
         .onChange(of: editor.settingsKnown) { _, known in
             if known, PlaylistFormatting.startsWithAdvanced(editor.settings) {

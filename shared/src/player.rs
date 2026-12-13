@@ -529,7 +529,7 @@ pub(crate) fn play(model: &mut Model) -> Cmd {
 }
 
 /// A Pause or an interruption while a playlist start is still reading: the episode, when it
-/// arrives, is cued paused and not started (06-01). It applies whether or not anything is
+/// arrives, is cued paused and not started. It applies whether or not anything is
 /// playing now, since the start would otherwise begin sound the listener has just stopped.
 fn cue_pending_start_paused(model: &mut Model) {
     if let Some(pending) = model.playlist_play.as_mut() {

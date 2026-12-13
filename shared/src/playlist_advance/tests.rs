@@ -696,7 +696,7 @@ fn a_restored_playlist_episode_moves_on_too() {
     assert_eq!(requests_episode(&effects).as_deref(), Some("a2"));
 }
 
-// --- review 03: starts that race, the same episode in a new context, the play control ---
+// --- Starts that race, the same episode in a new context, the play control ---
 
 fn load_ops(effects: &[Effect]) -> Vec<PlayerOperation> {
     player_ops(effects)
@@ -983,7 +983,7 @@ fn a_successor_that_is_another_copy_of_the_finished_episode_starts_from_the_top(
     assert_ne!(active.route, first, "and by its own route");
 }
 
-// --- review 03: the listener's pause during a move-on ---
+// --- The listener's pause during a move-on ---
 
 fn cued_not_started(model: &Model, effects: &[Effect], episode: &str) {
     let active = model
@@ -1096,7 +1096,7 @@ fn seeking_and_skipping_while_a_move_on_is_reading_do_nothing() {
     assert!(model.advance.is_some());
 }
 
-// --- review 03: an unreadable route on restore ---
+// --- An unreadable route on restore ---
 
 fn restored_with_route(route_json: &str) -> Model {
     let mut model = plain();
@@ -1317,7 +1317,7 @@ fn in_progress_lists_only_started_episodes_and_moves_on_through_them() {
     assert_eq!(requests_episode(&effects).as_deref(), Some("a1"));
 }
 
-// The listener's transport intent while a move-on reads (review 05-01): Pause and Play act on
+// The listener's transport intent while a move-on reads: Pause and Play act on
 // what is going to start, not on the finished episode, whichever read it is waiting for.
 
 fn plays_audio(effects: &[Effect]) -> bool {
@@ -1891,7 +1891,7 @@ fn resolver_row(e: &Episode) -> ResolverEpisode {
 #[test]
 fn what_plays_after_an_episode_is_the_row_below_it_on_the_page_for_every_order() {
     // Ties on date, on title (ignoring case) and on a missing date, in an arbitrary storage
-    // order: the page and playback must put them in the same order (ADR-0028, 06-03).
+    // order: the page and playback must put them in the same order (ADR-0028).
     let episodes = vec![
         dated("e", "Same", Some(50)),
         dated("b", "same", Some(50)),
@@ -1947,7 +1947,7 @@ fn what_plays_after_an_episode_is_the_row_below_it_on_the_page_for_every_order()
     }
 }
 
-// --- A move-on starts from what the listener last asked for (06-02) ---
+// --- A move-on starts from what the listener last asked for ---
 
 fn pause_effects(model: &mut Model) -> Vec<Effect> {
     send(model, Event::Pause)

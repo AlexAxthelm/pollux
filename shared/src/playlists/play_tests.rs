@@ -569,7 +569,7 @@ fn a_press_made_while_the_settings_load_is_pending_waits_for_it() {
     assert_eq!(model.deferred_playback.len(), 1);
 }
 
-// --- The listener's play/pause intent while a start is still reading (06-01) ---
+// --- The listener's play/pause intent while a start is still reading ---
 
 fn is_playing(model: &Model) -> bool {
     model.active_playback.as_ref().is_some_and(|a| a.is_playing)
@@ -698,7 +698,7 @@ fn a_pause_does_not_carry_over_to_the_next_request() {
     assert_eq!(loads_with_autoplay(&effects), vec![true]);
 }
 
-// --- The same intent, when the episode asked for is the one already playing (07-01) ---
+// --- The same intent, when the episode asked for is the one already playing ---
 
 /// "a1" playing from "p"; the listener asks for it from "q" (a different playlist, so a new
 /// context), and the reads are still to come.
