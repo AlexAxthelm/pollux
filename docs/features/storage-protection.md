@@ -39,6 +39,11 @@ permanent data loss.
 - **Removed from feed** — episodes removed from a feed's RSS but still in local
   storage are flagged as "Removed from feed" and protected from automatic
   cleanup.
+  - Decided, not built yet ([[ADR-0064 An episode that has left its feed is marked removed separately from its download state]]): a downloaded, removed episode is an **archive
+    copy**. It keeps this protection through the grace period of a soft unsubscribe,
+    the unsubscribe confirmation counts them ("12 episodes, including 3 that are no
+    longer in the feed"), and deleting one by hand warns that it may not be
+    downloadable again. Removal is per device.
 - Other cases where the source goes away are covered in
   `subscription-soft-delete.md` and `playlists-archive.md`.
 
@@ -51,6 +56,9 @@ guard against the file becoming unavailable.
 ## Open questions
 
 - Can the app check server availability of an episode without downloading it?
+  (Partly settled: a removed episode is tried for download and may fail, and a 404 or 410
+  marks the audio unavailable after 48 hours, [[ADR-0067 Moving on skips an episode whose audio is not available]].)
+  Original question:
   (Needed to distinguish "removed from feed but still on server" from "gone
   entirely", and "listed in feed, but missing file" — relevant for archive
   protection.)

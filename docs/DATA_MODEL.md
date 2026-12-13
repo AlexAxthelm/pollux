@@ -74,7 +74,7 @@ need care:
 - `download_status` — an episode flagged `RemovedFromFeed` that reappears in the
   feed returns to `NotDownloaded`. Episodes that drop out of the feed are flagged
   only after being absent for 48 hours, and only if they are `NotDownloaded` or
-  `Failed`; see [[subscription-delisted-episodes]]. #needs-decision [[ADR-0064 An episode that has left its feed is marked removed separately from its download state]] (draft) proposes to change both rules: removal becomes its own field, a downloaded episode can be marked removed, and a reappearing one keeps its download state.
+  `Failed`; see [[subscription-delisted-episodes]]. That is how it is built. [[ADR-0064 An episode that has left its feed is marked removed separately from its download state]] (accepted, not built yet) changes both rules: removal becomes its own field, a downloaded episode can be marked removed, and a reappearing one keeps its download state.
 - `missing_since` — storage-only (the core never sees it): the unix time an
   episode was first missed by a refresh, or NULL while it is present. Every
   refresh with a non-empty feed starts a clock for each of the subscription's
@@ -88,7 +88,7 @@ As decided in [[ADR-0065 Played and starred are shared state on the episode row,
 
 #### Removed from the feed
 
-*Proposed* ([[ADR-0064 An episode that has left its feed is marked removed separately from its download state]]): removal is its own `removed_from_feed_at` time, not a download state, so a downloaded episode can be marked removed and kept as an archive copy. *Not built yet.*
+Decided in [[ADR-0064 An episode that has left its feed is marked removed separately from its download state]] (accepted): removal is its own nullable `removed_from_feed_at` time, not a download state, so a downloaded episode can be marked removed and kept as an archive copy. `RemovedFromFeed` leaves the `DownloadStatus` enum, and a storage-only column keeps the publication time of the first feed version that lacked the episode, beside `missing_since`. Removal is per device and is not synced. It goes into the 1.0 baseline ([[ADR-0062 Logged and synced data is keyed by identities that agree across devices]]). *Not built yet.*
 
 #### Schema baseline
 

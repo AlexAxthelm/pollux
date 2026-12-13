@@ -1,6 +1,6 @@
 ---
 type: decision
-status: draft
+status: accepted
 feature:
   - "[[subscription-delisted-episodes]]"
   - "[[storage-protection]]"
@@ -24,7 +24,7 @@ The listener wants the opposite for downloaded episodes: a downloaded episode th
 
 ## Decision
 
-*Proposed, not decided.* This amends [[ADR-0023 An episode is marked removed only after 48 hours of continuous absence]].
+This amends [[ADR-0023 An episode is marked removed only after 48 hours of continuous absence]].
 
 - **Removal is its own field.** An episode has a nullable `removed_from_feed_at` time (null while it is in the feed). `RemovedFromFeed` is no longer a download state. *Removed* comes from the feed, and *downloaded* comes from the audio file being on the device; the two are decided independently.
 - **The time recorded is when the feed stopped listing the episode.** It is the publication time of the first version of the feed that lacks it (the feed's own last-updated date, or the response's `Last-Modified`), never later than the first refresh that missed it, and the time of that refresh when the feed gives none. The marking is unchanged and runs on the app's own clock (below), so a stale response with an old publication date cannot hurry it. To carry the publication time from the first miss to the marking, storage keeps it beside `missing_since` (storage-only, like `missing_since`).

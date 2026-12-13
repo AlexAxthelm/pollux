@@ -46,5 +46,5 @@ Audio that is **not available** when the app tries to start an episode (not down
 - Storage is a nullable `audio_unavailable_at` time on the episode, plus a storage-only column for the clock. Both are an additive migration, not part of the 1.0 baseline ([[ADR-0062 Logged and synced data is keyed by identities that agree across devices]]). The mark is per device, because each device fetches for itself.
 - The shell's report of a failure has to say which kind it is, gone or unreachable, so the core can decide. Today it reports one failure ([[ADR-0001 Engine events carry a session id]]).
 - The advance in `playlist_advance.rs` needs a path for "the episode it started cannot play" and a count of skips in a row.
-- The word "unavailable" is now taken, which matters for the UI naming still open in [[ADR-0064 An episode that has left its feed is marked removed separately from its download state]].
+- The word "unavailable" is now taken, which is why the list wording in [[ADR-0064 An episode that has left its feed is marked removed separately from its download state]] uses "Unavailable" for both removed and gone-audio episodes and keeps the reasons on the episode page.
 - Nothing is built yet.

@@ -7,7 +7,7 @@ related: []
 ---
 # An episode is marked removed only after 48 hours of continuous absence
 
-**Amended by [[ADR-0064 An episode that has left its feed is marked removed separately from its download state]] (draft):** removal becomes its own field, so a downloaded episode can be marked removed, a removed episode can be tried for download, and a reappearing episode keeps its download state. The original decision is preserved below; its other rules remain in force.
+**Amended by [[ADR-0064 An episode that has left its feed is marked removed separately from its download state]] (accepted):** removal becomes its own field, so a downloaded episode can be marked removed, a removed episode can be tried for download, and a reappearing episode keeps its download state. The original decision is preserved below; its other rules remain in force.
 
 ## Context
 

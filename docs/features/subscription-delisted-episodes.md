@@ -37,9 +37,20 @@ already run out, but never starts a clock.
 The full rules and the reasons are in
 [[ADR-0023 An episode is marked removed only after 48 hours of continuous absence]].
 
+## Changes decided, not built yet
+
+[[ADR-0064 An episode that has left its feed is marked removed separately from its download state]] (accepted) changes the marking above. Until it is built, the app behaves as described in the section above.
+
+- Removal is its own field (`removed_from_feed_at`) and leaves the download state, so any episode can be marked removed, including a downloaded, queued or downloading one.
+- A removed episode can be tried for download, and a failed attempt becomes `Failed` and stays removed. A download in flight when it is marked finishes.
+- A reappearing episode clears the mark and keeps its download state.
+- The recorded time is when the feed stopped listing the episode (the first feed version without it), never later than our first miss. The 48-hour rule and its clock are unchanged.
+- A downloaded, removed episode is an archive copy, protected from cleanup, including through the grace period of a soft unsubscribe ([[subscription-soft-delete]]).
+- Removal is per device and is not synced.
+
 ## What the listener sees
 
-*Proposed with [[ADR-0064 An episode that has left its feed is marked removed separately from its download state]] (draft) and [[ADR-0067 Moving on skips an episode whose audio is not available]] (accepted); not built.*
+*Decided in [[ADR-0064 An episode that has left its feed is marked removed separately from its download state]] (accepted) and [[ADR-0067 Moving on skips an episode whose audio is not available]] (accepted); not built yet.*
 
 In a list, two markers only, because the listener's question there is whether they can play it:
 
@@ -71,7 +82,7 @@ episodes" toggle.
 ## Decisions
 
 - [[ADR-0023 An episode is marked removed only after 48 hours of continuous absence]]
-- [[ADR-0064 An episode that has left its feed is marked removed separately from its download state]] (draft)
+- [[ADR-0064 An episode that has left its feed is marked removed separately from its download state]] (accepted)
 - [[ADR-0067 Moving on skips an episode whose audio is not available]] (accepted)
 
 ## User stories

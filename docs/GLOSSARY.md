@@ -111,8 +111,8 @@ For code-facing definitions and entity relationships, see [[DATA_MODEL]].
   ([[ADR-0023 An episode is marked removed only after 48 hours of continuous absence]]). Shown on
   the episode page with its date ("Removed from the feed on 3 March"), in the removed-episodes
   notice and in the filter that finds them. Not a row badge: in a list it shows as **Unavailable**
-  or as an **Archive copy**. Proposed to become its own field, apart from the download state:
-  [[ADR-0064 An episode that has left its feed is marked removed separately from its download state]] (draft).
+  or as an **Archive copy**. Its own field, apart from the download state, so a downloaded episode can also be removed:
+  [[ADR-0064 An episode that has left its feed is marked removed separately from its download state]] (accepted, not built yet).
 - **Unavailable**: in a list, an episode that cannot be played right now: removed from its feed
   and not downloaded, or still in its feed with audio that is gone. The reason is on the episode
   page. "Show unavailable episodes" reveals the ones that were removed. Not a synonym for
@@ -122,7 +122,7 @@ For code-facing definitions and entity relationships, see [[DATA_MODEL]].
 - **Archive copy**: a downloaded episode that has left its feed. It plays, it may not be
   downloadable again, and it is protected from automatic cleanup. Shown with a quiet glyph on a
   row, and spelled out in the delete and unsubscribe warnings ("may not be downloadable again").
-  [[ADR-0064 An episode that has left its feed is marked removed separately from its download state]] (draft).
+  [[ADR-0064 An episode that has left its feed is marked removed separately from its download state]] (accepted, not built yet).
 
 - **Listening history**: the log of playback segments, one per continuous stretch of
   listening. It feeds [[listening-stats]] only; it never decides what is played or where to
