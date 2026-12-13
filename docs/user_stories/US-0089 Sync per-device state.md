@@ -14,4 +14,4 @@ so that I can choose what I want to resume
 
 Note: The idea here is that I can start listening on my phone, and then when I get to my computer, I can choose to either continue that or whatever i was last listening to on my computer
 
-Note: see [[ADR-0057 Each device writes its own playheads and reads the others' as state]]: each device publishes its playheads as state and reads the others'.
+Note: see [[ADR-0063 Each device writes its own playheads and reads the others' as state]]: each device publishes its playheads as state and reads the others'.

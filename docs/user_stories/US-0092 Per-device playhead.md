@@ -12,4 +12,4 @@ I want my playback position to point to what I was last listening to on this
 device
 so that I can resume listening where I was on this device
 
-Note: see [[ADR-0057 Each device writes its own playheads and reads the others' as state]]: this device's playhead is its own and sync does not overwrite it.
+Note: see [[ADR-0063 Each device writes its own playheads and reads the others' as state]]: this device's playhead is its own and sync does not overwrite it.

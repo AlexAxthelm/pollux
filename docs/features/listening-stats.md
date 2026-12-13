@@ -24,16 +24,16 @@ laptop)
 
 ## Decisions
 
-- [[ADR-0055 Listening is recorded as an append-only log of playback segments]]
-- [[ADR-0056 Logged and synced data is keyed by identities that agree across devices]]
+- [[ADR-0061 Listening is recorded as an append-only log of playback segments]]
+- [[ADR-0062 Logged and synced data is keyed by identities that agree across devices]]
 
-The paragraph above that suggests finding the playhead from this log is not followed: [[ADR-0055 Listening is recorded as an append-only log of playback segments]] keeps the log for statistics, and playheads are shared as state ([[ADR-0057 Each device writes its own playheads and reads the others' as state]]).
+The paragraph above that suggests finding the playhead from this log is not followed: [[ADR-0061 Listening is recorded as an append-only log of playback segments]] keeps the log for statistics, and playheads are shared as state ([[ADR-0063 Each device writes its own playheads and reads the others' as state]]).
 
 ## Not built yet
 
 Nothing here is built. The proposal is a log of playback segments (one per continuous stretch
 of listening, with speed, listened time, device, route and why it ended). Other app events
-(subscriptions, downloads, playlists) are not part of it yet: [[US-0268 See other app events in my listening statistics]].
+(subscriptions, downloads, playlists) are not part of it yet: [[US-0271 See other app events in my listening statistics]].
 
 ## Playback source
 

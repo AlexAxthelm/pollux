@@ -23,14 +23,14 @@ For MVP (no auto-eviction), they are deleted with the subscription.
 When eviction is implemented (see `storage-eviction.md`), these
 files will be eviction candidates.
 
-*Proposed exception:* an archive copy (a downloaded episode that has left its feed) keeps its protection through the grace period ([[ADR-0058 An episode that has left its feed is marked removed separately from its download state]], draft).
+*Proposed exception:* an archive copy (a downloaded episode that has left its feed) keeps its protection through the grace period ([[ADR-0064 An episode that has left its feed is marked removed separately from its download state]], draft).
 
 A "Delete now" button is available for users who want immediate hard deletion.
 "Delete now" also immediately removes all associated content files.
 
 ## Playlists, hand-picked episodes and pins
 
-What a soft delete keeps, what happens to playlists, hand-picked episodes, pins and settings during the grace period, and what stays after a hard delete are in [[ADR-0060 Unsubscribing is soft, and a resubscribe within 30 days restores everything]] (draft). In short: a resubscribe in time restores everything, pins included. *Not built yet; this is for when soft-delete is built.*
+What a soft delete keeps, what happens to playlists, hand-picked episodes, pins and settings during the grace period, and what stays after a hard delete are in [[ADR-0066 Unsubscribing is soft, and a resubscribe within 30 days restores everything]] (draft). In short: a resubscribe in time restores everything, pins included. *Not built yet; this is for when soft-delete is built.*
 
 - *Still to settle:* pending queue entries for the show's episodes ([[subscription-unsubscribe]]), kept or dropped during the grace period.
 

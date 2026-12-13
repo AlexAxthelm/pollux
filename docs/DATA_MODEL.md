@@ -74,7 +74,7 @@ need care:
 - `download_status` — an episode flagged `RemovedFromFeed` that reappears in the
   feed returns to `NotDownloaded`. Episodes that drop out of the feed are flagged
   only after being absent for 48 hours, and only if they are `NotDownloaded` or
-  `Failed`; see [[subscription-delisted-episodes]]. #needs-decision [[ADR-0058 An episode that has left its feed is marked removed separately from its download state]] (draft) proposes to change both rules: removal becomes its own field, a downloaded episode can be marked removed, and a reappearing one keeps its download state.
+  `Failed`; see [[subscription-delisted-episodes]]. #needs-decision [[ADR-0064 An episode that has left its feed is marked removed separately from its download state]] (draft) proposes to change both rules: removal becomes its own field, a downloaded episode can be marked removed, and a reappearing one keeps its download state.
 - `missing_since` — storage-only (the core never sees it): the unix time an
   episode was first missed by a refresh, or NULL while it is present. Every
   refresh with a non-empty feed starts a clock for each of the subscription's
@@ -84,11 +84,11 @@ need care:
 
 #### Played and starred are shared, position is not
 
-As decided in [[ADR-0059 Played and starred are shared state on the episode row, with pending marks for episodes not yet seen]]: played is a count (`play_count`, above 0 means played) and starred stays a boolean, each with the time and device of its last change so two devices can be merged. The position (`playback_position_secs`) and download state are this device's own, and sync never changes the position. A mark for an episode not seen here yet waits in a pending-marks table. *Not built yet.*
+As decided in [[ADR-0065 Played and starred are shared state on the episode row, with pending marks for episodes not yet seen]]: played is a count (`play_count`, above 0 means played) and starred stays a boolean, each with the time and device of its last change so two devices can be merged. The position (`playback_position_secs`) and download state are this device's own, and sync never changes the position. A mark for an episode not seen here yet waits in a pending-marks table. *Not built yet.*
 
 #### Removed from the feed
 
-*Proposed* ([[ADR-0058 An episode that has left its feed is marked removed separately from its download state]]): removal is its own `removed_from_feed_at` time, not a download state, so a downloaded episode can be marked removed and kept as an archive copy. *Not built yet.*
+*Proposed* ([[ADR-0064 An episode that has left its feed is marked removed separately from its download state]]): removal is its own `removed_from_feed_at` time, not a download state, so a downloaded episode can be marked removed and kept as an archive copy. *Not built yet.*
 
 #### Schema baseline
 
@@ -189,8 +189,8 @@ so queued-versus-direct is derived from it and not stored separately
 ([[ADR-0054 Queued playback adds a queue step at the head of its route]]).
 An append-only log for [[listening-stats]]; position and played status stay on the
 episode. The segment in progress is kept in `play_context` and moved into the log
-when it closes. Shape and rules: [[ADR-0055 Listening is recorded as an append-only log of playback segments]];
-the keys it uses: [[ADR-0056 Logged and synced data is keyed by identities that agree across devices]].
+when it closes. Shape and rules: [[ADR-0061 Listening is recorded as an append-only log of playback segments]];
+the keys it uses: [[ADR-0062 Logged and synced data is keyed by identities that agree across devices]].
 *Not built yet.*
 
 ### DevicePlayhead
@@ -198,7 +198,7 @@ the keys it uses: [[ADR-0056 Logged and synced data is keyed by identities that 
 A device's position in one episode: the device id, the episode's keys, position,
 duration, titles as they were, the origin route it was played from and when it was written. Each device writes only its
 own rows and reads the others'. Used for "Resume from [device]"
-([[ADR-0057 Each device writes its own playheads and reads the others' as state]]). *Not built yet.*
+([[ADR-0063 Each device writes its own playheads and reads the others' as state]]). *Not built yet.*
 
 ### Bookmark
 
@@ -209,7 +209,7 @@ A user-set timestamp on an episode, with an optional text note. Referenced in
 
 Represents a physical device the app runs on. Required for per-device storage
 rules and sync, and a device id is needed on every playback segment
-([[ADR-0056 Logged and synced data is keyed by identities that agree across devices]]).
+([[ADR-0062 Logged and synced data is keyed by identities that agree across devices]]).
 Detail deferred until sync is scoped.
 
 See also: [[storage-sync]], [[sync-downloads]], [[sync]].

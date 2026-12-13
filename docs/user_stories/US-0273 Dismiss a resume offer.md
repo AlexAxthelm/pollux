@@ -7,7 +7,7 @@ feature:
 related:
   - "[[US-0088 Sync playback]]"
   - "[[US-0089 Sync per-device state]]"
-  - "[[ADR-0057 Each device writes its own playheads and reads the others' as state]]"
+  - "[[ADR-0063 Each device writes its own playheads and reads the others' as state]]"
 ---
 As a listener with several devices
 I want to dismiss a resume offer from another device
