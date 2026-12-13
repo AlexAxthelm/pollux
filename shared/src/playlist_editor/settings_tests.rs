@@ -437,7 +437,7 @@ fn a_playlist_has_no_episode_order_and_ignores_the_global_preferences() {
     assert!(setting_writes(&saved_ok(&mut model)).is_empty());
 }
 
-// --- Settings that are read after the editor has opened (06-04) ---
+// --- Settings that are read after the editor has opened ---
 
 /// A model whose launch read of the settings failed, with P's editor open.
 fn editor_opened_before_the_settings_were_read() -> Model {

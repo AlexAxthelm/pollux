@@ -15,7 +15,7 @@ related:
 
 ## Context
 
-The core holds one show's episodes at a time, and a playlist can reach any of them. Resolving a playlist for playback (activating it, advancing at the end of an episode) needs the episodes of every show it reaches, with their play status. How the core gets them, and when it resolves, had to be chosen before playlist playback could be built.
+The core keeps the episodes of only the show on screen (`model.episodes`), and a playlist can reach any show's. Resolving a playlist for playback (activating it, advancing at the end of an episode) needs the episodes of every show it reaches, with their play status. How the core gets them, and when it resolves, had to be chosen before playlist playback could be built.
 
 ## Decision
 

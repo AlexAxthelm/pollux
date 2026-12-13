@@ -21,10 +21,34 @@ struct PlaylistEpisodeScreen: View {
     var body: some View {
         Group {
             if let episode {
-                EpisodeDetailView(core: core, episode: episode, feedTitle: destination.showTitle)
+                EpisodeDetailView(
+                    core: core, episode: episode, feedTitle: destination.showTitle,
+                    playAction: {
+                        core.update(.playFromPlaylist(
+                            playlistId: destination.playlistId,
+                            episodeId: destination.episodeId,
+                            routeJson: destination.routeJson,
+                        ))
+                    },
+                )
             } else if detail.subscriptionId == destination.subscriptionId, !detail.loading {
-                Text("This episode is no longer available")
-                    .foregroundStyle(themeColors.secondaryText)
+                if let error = detail.error {
+                    // The read failed, which is not the same as the episode being gone.
+                    VStack(spacing: 12) {
+                        Text(error)
+                            .font(.callout)
+                            .foregroundStyle(themeColors.error)
+                            .multilineTextAlignment(.center)
+                        // Selecting the show again reloads it when its last load failed.
+                        Button("Try again") {
+                            core.update(.selectSubscription(destination.subscriptionId))
+                        }
+                    }
+                    .padding()
+                } else {
+                    Text("This episode is no longer available")
+                        .foregroundStyle(themeColors.secondaryText)
+                }
             } else {
                 ProgressView()
             }

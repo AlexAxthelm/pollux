@@ -7,8 +7,12 @@ struct PlaylistDestination: Hashable {
     let id: String
 }
 
-/// An episode opened from a playlist row. It is shown through its show (`PlaylistEpisodeScreen`).
+/// An episode opened from a playlist row. It is shown through its show (`PlaylistEpisodeScreen`),
+/// and played from the playlist and by the route the row was reached by, as the row's own play
+/// control does.
 struct PlaylistEpisodeDestination: Hashable {
+    let playlistId: String
+    let routeJson: String
     let subscriptionId: String
     let episodeId: String
     let showTitle: String
@@ -177,6 +181,7 @@ struct PlaylistScreen: View {
             ForEach(0 ..< Int(detail.total), id: \.self) { index in
                 if let row = loaded[index] {
                     NavigationLink(value: PlaylistEpisodeDestination(
+                        playlistId: playlistId, routeJson: row.routeJson,
                         subscriptionId: row.subscriptionId, episodeId: row.episodeId,
                         showTitle: row.showTitle,
                     )) {

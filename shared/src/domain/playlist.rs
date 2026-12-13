@@ -113,8 +113,10 @@ pub enum PlaylistStatus {
 }
 
 /// One row of the rule stack. Each rule is applied to the list the rules above it left
-/// (ADR-0047).
+/// (ADR-0047). A field this build does not know inside a rule fails to read, like a rule it
+/// does not know: loading it and saving it again would drop the field ([[ADR-0055]]).
 #[derive(Facet, Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
 #[repr(C)]
 pub enum PlaylistRule {
     /// Keeps the first occurrence of each episode, in the order the list has at this
@@ -386,6 +388,44 @@ mod tests {
             .rules
             .push(r#"{"ByMood":{"mood":"calm"}}"#.to_string());
         assert!(Playlist::from_stored(&stored).is_err());
+    }
+
+    #[test]
+    fn a_field_this_build_does_not_know_in_a_known_rule_fails_to_load() {
+        for rule in [
+            r#"{"FirstN":{"count":5,"polarity":"Include","future_parameter":true}}"#,
+            r#"{"NPerSource":{"count":1,"direction":"Newest","polarity":"Include","x":1}}"#,
+            r#"{"PlaybackStatus":{"statuses":["Played"],"polarity":"Include","x":1}}"#,
+            r#"{"Title":{"text":"a","case_sensitive":false,"polarity":"Include","x":1}}"#,
+            r#"{"SortByAge":{"direction":"Asc","x":1}}"#,
+            r#"{"Deduplicate":{"x":1}}"#,
+            r#"{"SortBySource":{"x":1}}"#,
+        ] {
+            let mut stored = sample().to_stored().expect("rules should serialize");
+            stored.rules.push(rule.to_string());
+            assert!(
+                matches!(Playlist::from_stored(&stored), Err(Unreadable::Rule(_))),
+                "{rule} should not load"
+            );
+        }
+    }
+
+    #[test]
+    fn every_rule_this_build_writes_still_loads() {
+        let mut playlist = sample();
+        playlist.rules = [
+            RuleKind::Deduplicate,
+            RuleKind::FirstN,
+            RuleKind::NPerSource,
+            RuleKind::PlaybackStatus,
+            RuleKind::Title,
+            RuleKind::SortByAge,
+            RuleKind::SortBySource,
+        ]
+        .map(RuleKind::starting_rule)
+        .to_vec();
+        let stored = playlist.to_stored().expect("rules should serialize");
+        assert_eq!(Playlist::from_stored(&stored).expect("loads"), playlist);
     }
 
     #[test]

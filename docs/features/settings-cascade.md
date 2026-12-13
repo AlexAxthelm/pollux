@@ -160,8 +160,7 @@ each source" for an unset value. Not as the ADR describes: the resolved values a
 the play context**, so after a restart they are resolved again from the route; they differ from the
 ones the episode had only if a step of the route was also gone by then.
 
-Not built yet: episode settings and their pages, a playlist's settings page outside the editor, the
-showing one value when every source agrees, and the Advanced switch beyond a playlist's editor (it is built there: the skip and rewind overrides are behind it, and the core says per level which settings are advanced). See [[settings]] for the screens and
+Not built yet: episode settings and their pages, a playlist's settings page outside the editor, showing one value when every source agrees, and the Advanced switch on pages other than a playlist's editor (it is built there, with the skip and rewind overrides behind it; the core says per level which settings are advanced). See [[settings]] for the screens and
 [[ADR-0045 Settings are saved as one JSON document per level]] for how settings are saved.
 
 ## Open questions

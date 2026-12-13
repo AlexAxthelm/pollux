@@ -317,7 +317,7 @@ pub(crate) fn play_episode(model: &mut Model, episode_id: &str) -> Cmd {
         let source = EpisodeSource::Subscription {
             id: active.episode.subscription_id.clone(),
         };
-        return resume_in_context(model, source, PlaybackRoute::default());
+        return resume_in_context(model, source, PlaybackRoute::default(), true);
     }
     let Some(episode) = model.episodes.iter().find(|e| e.id == episode_id).cloned() else {
         return render();
@@ -341,6 +341,7 @@ pub(crate) fn resume_in_context(
     model: &mut Model,
     source: EpisodeSource,
     route: PlaybackRoute,
+    autoplay: bool,
 ) -> Cmd {
     let Some(active) = model.active_playback.as_mut() else {
         return Command::done();
@@ -358,7 +359,13 @@ pub(crate) fn resume_in_context(
         // The same episode now played from another context takes that context's settings.
         crate::settings::refresh_active(model);
     }
-    let resumed = play(model);
+    // A Pause or interruption that arrived while a playlist start was reading is kept: the
+    // context changes, the sound does not start.
+    let resumed = if autoplay {
+        play(model)
+    } else {
+        Command::done()
+    };
     match save {
         Some(save) => save.and(resumed).and(render()),
         None => resumed.and(render()),
@@ -448,7 +455,8 @@ pub(crate) fn start_episode(
 
 /// Resumes the active episode, rewinding slightly for context.
 pub(crate) fn play(model: &mut Model) -> Cmd {
-    // A playlist start still reading: Play takes back an earlier request for silence.
+    // A playlist start still reading: Play takes back an earlier request for silence. This comes
+    // first on purpose: with nothing playing yet, the early return below would otherwise skip it.
     if let Some(pending) = model.playlist_play.as_mut() {
         pending.autoplay = true;
     }
@@ -521,7 +529,7 @@ pub(crate) fn play(model: &mut Model) -> Cmd {
 }
 
 /// A Pause or an interruption while a playlist start is still reading: the episode, when it
-/// arrives, is cued paused and not started (06-01). It applies whether or not anything is
+/// arrives, is cued paused and not started. It applies whether or not anything is
 /// playing now, since the start would otherwise begin sound the listener has just stopped.
 fn cue_pending_start_paused(model: &mut Model) {
     if let Some(pending) = model.playlist_play.as_mut() {
