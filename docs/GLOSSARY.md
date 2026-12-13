@@ -107,6 +107,23 @@ For code-facing definitions and entity relationships, see [[DATA_MODEL]].
   internal term; the user-facing affordance may be a star or equivalent icon.
   Flagged episodes are protected from automatic eviction.
 
+- **Removed from feed**: the feed no longer lists the episode, and it stayed absent for 48 hours
+  ([[ADR-0023 An episode is marked removed only after 48 hours of continuous absence]]). Shown on
+  the episode page with its date ("Removed from the feed on 3 March"), in the removed-episodes
+  notice and in the filter that finds them. Not a row badge: in a list it shows as **Unavailable**
+  or as an **Archive copy**. Proposed to become its own field, apart from the download state:
+  [[ADR-0064 An episode that has left its feed is marked removed separately from its download state]] (draft).
+- **Unavailable**: in a list, an episode that cannot be played right now: removed from its feed
+  and not downloaded, or still in its feed with audio that is gone. The reason is on the episode
+  page. "Show unavailable episodes" reveals the ones that were removed. Not a synonym for
+  *Removed from feed*, and not used for an archive copy, which plays.
+- **Audio unavailable**: on the episode page, the feed still lists the episode but its audio is
+  gone for 48 hours or more ([[ADR-0067 Moving on skips an episode whose audio is not available]]). Shown as "Audio not available since 3 March".
+- **Archive copy**: a downloaded episode that has left its feed. It plays, it may not be
+  downloadable again, and it is protected from automatic cleanup. Shown with a quiet glyph on a
+  row, and spelled out in the delete and unsubscribe warnings ("may not be downloadable again").
+  [[ADR-0064 An episode that has left its feed is marked removed separately from its download state]] (draft).
+
 - **Listening history**: the log of playback segments, one per continuous stretch of
   listening. It feeds [[listening-stats]] only; it never decides what is played or where to
   resume. Proposed, not built: [[ADR-0061 Listening is recorded as an append-only log of playback segments]].

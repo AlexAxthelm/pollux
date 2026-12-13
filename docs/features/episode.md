@@ -58,6 +58,8 @@ Tracks whether the episode audio file is available in local storage:
 - **Removed**: episode was previously in a subscription feed but no longer appears
   in it; may still be available locally or on other devices (see
   [[subscription-delisted-episodes]])
+  - Proposed: removed becomes its own field, apart from the download state, so a downloaded
+    episode can also be removed (an archive copy): [[ADR-0064 An episode that has left its feed is marked removed separately from its download state]] (draft).
 
 ### Star / Flag
 
