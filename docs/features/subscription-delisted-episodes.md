@@ -50,7 +50,7 @@ The full rules and the reasons are in
 
 ## What the listener sees
 
-*Decided in [[ADR-0064 An episode that has left its feed is marked removed separately from its download state]] (accepted) and [[ADR-0067 Moving on skips an episode whose audio is not available]] (accepted); not built yet.*
+*Decided in [[ADR-0064 An episode that has left its feed is marked removed separately from its download state]] (accepted) and [[ADR-0067 Moving on skips an episode whose audio is not available]] (draft); not built yet.*
 
 In a list, two markers only, because the listener's question there is whether they can play it:
 
@@ -83,7 +83,7 @@ episodes" toggle.
 
 - [[ADR-0023 An episode is marked removed only after 48 hours of continuous absence]]
 - [[ADR-0064 An episode that has left its feed is marked removed separately from its download state]] (accepted)
-- [[ADR-0067 Moving on skips an episode whose audio is not available]] (accepted)
+- [[ADR-0067 Moving on skips an episode whose audio is not available]] (draft)
 
 ## User stories
 

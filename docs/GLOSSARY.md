@@ -118,7 +118,7 @@ For code-facing definitions and entity relationships, see [[DATA_MODEL]].
   page. "Show unavailable episodes" reveals the ones that were removed. Not a synonym for
   *Removed from feed*, and not used for an archive copy, which plays.
 - **Audio unavailable**: on the episode page, the feed still lists the episode but its audio is
-  gone for 48 hours or more ([[ADR-0067 Moving on skips an episode whose audio is not available]]). Shown as "Audio not available since 3 March".
+  gone for 48 hours or more ([[ADR-0067 Moving on skips an episode whose audio is not available]], draft). Shown as "Audio not available since 3 March".
 - **Archive copy**: a downloaded episode that has left its feed. It plays, it may not be
   downloadable again, and it is protected from automatic cleanup. Shown with a quiet glyph on a
   row, and spelled out in the delete and unsubscribe warnings ("may not be downloadable again").

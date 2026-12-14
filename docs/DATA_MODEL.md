@@ -92,7 +92,7 @@ Decided in [[ADR-0064 An episode that has left its feed is marked removed separa
 
 #### Schema baseline
 
-See [[ADR-0040 The database schema is a single baseline until the first release]].
+See [[ADR-0040 The database schema is a single baseline until the first release]]. What is still open before the freeze: [[BASELINE_CHECKLIST]].
 
 #### Identity across refreshes
 

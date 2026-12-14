@@ -57,7 +57,7 @@ guard against the file becoming unavailable.
 
 - Can the app check server availability of an episode without downloading it?
   (Partly settled: a removed episode is tried for download and may fail, and a 404 or 410
-  marks the audio unavailable after 48 hours, [[ADR-0067 Moving on skips an episode whose audio is not available]].)
+  marks the audio unavailable after 48 hours, [[ADR-0067 Moving on skips an episode whose audio is not available]], draft.)
   Original question:
   (Needed to distinguish "removed from feed but still on server" from "gone
   entirely", and "listed in feed, but missing file" — relevant for archive

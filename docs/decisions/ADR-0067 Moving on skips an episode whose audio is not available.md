@@ -1,6 +1,6 @@
 ---
 type: decision
-status: accepted
+status: draft
 feature:
   - "[[player]]"
   - "[[playlists-playback]]"
@@ -23,6 +23,8 @@ When an episode ends, playback moves on to whatever follows it: the next queued 
 Audio that is **not available** when the app tries to start an episode (not downloaded yet, not on the server, not there any more) is not a playback failure. It is a fact about the episode. When the app picked that episode on its own, nobody is there to press play, so pausing is the wrong response ([[US-0262 Skip episodes whose audio is gone when moving on]]). A removed episode may still be on the server ([[ADR-0064 An episode that has left its feed is marked removed separately from its download state]]), so "removed" is not what decides whether to skip. Whether the audio is there is.
 
 ## Decision
+
+*Reopened as a draft after review.* #needs-decision The traversal that makes moving on terminate, availability independent of feed membership, the retry transitions, local-file failure under [[ADR-0003 Streaming starts at once and swaps to the download]], a simpler first version, and the list badge are open: items 8 to 13 in [[BASELINE_CHECKLIST]]. The text below is as it was accepted and is not to be built from until they are settled.
 
 - **Not available: retry, then move on.** When moving on by itself and the next episode's audio is not available, the app moves on to what follows, and it keeps trying the skipped episode on later passes. This holds for every move-on the app makes by itself: from the queue, a playlist or a show.
 - **A limit on skips in a row, which the listener can set.** After that many episodes skipped in a row, playback pauses with a message: "Several episodes couldn't be played in a row". The setting is an advanced one, in the settings cascade ([[settings-cascade]]), with a default of about five. Zero means no limit. The message offers recovery steps (see below).
