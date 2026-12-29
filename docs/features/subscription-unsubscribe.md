@@ -26,7 +26,7 @@ see subscription-soft-delete.md for future unsubscribe improvements
 
 ## Effect on the queue
 
-*To settle when the queue is built.* Pending queue entries for the show's episodes, and a queue anchor that the show supplied, need cleaning up in the same transaction. See [[ADR-0046 Queued episodes play before the active playlist resumes]].
+Decided in [[ADR-0066 Unsubscribing is soft, and a resubscribe within 30 days restores everything]], not built yet (the queue is not built): pending queue entries for the show's episodes are dropped in the same transaction as the unsubscribe, and a queue anchor that the show supplied is cleaned up with them. A resubscribe in the grace period does not bring them back. See [[ADR-0046 Queued episodes play before the active playlist resumes]].
 
 ## Effect on hand-picked episodes
 
@@ -44,6 +44,8 @@ attempts). The player should stop and clear when its episode's subscription is r
 (User story: [[US-0161 Stop on unsubscribe]].)
 
 ## Effect on settings
+
+*With soft unsubscribe* ([[subscription-soft-delete]]) the settings are kept until the hard delete, not removed with the unsubscribe; the paragraphs below describe the plain unsubscribe.
 
 A subscription has its own saved settings ([[settings-cascade]], [[ADR-0045 Settings are saved as one JSON document per level]]).
 *As built:* the shell removes them in the same transaction as the subscription (`DeleteSubscription`).

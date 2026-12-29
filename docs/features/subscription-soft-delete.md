@@ -23,19 +23,16 @@ For MVP (no auto-eviction), they are deleted with the subscription.
 When eviction is implemented (see `storage-eviction.md`), these
 files will be eviction candidates.
 
+*Exception, not built yet:* an archive copy (a downloaded episode that has left its feed) keeps its protection through the grace period ([[ADR-0064 An episode that has left its feed is marked removed separately from its download state]], accepted).
+
 A "Delete now" button is available for users who want immediate hard deletion.
 "Delete now" also immediately removes all associated content files.
 
 ## Playlists, hand-picked episodes and pins
 
-*Not decided; for when soft-delete is built.* The planned unsubscribe (not built yet) drops the show's hand-picked members, pins and source rows at once ([[subscription-unsubscribe]], [[ADR-0042 A playlist owns an ordered list of hand-picked episodes as a source]], [[ADR-0051 Pinned episodes are a per-playlist list that the Manual ordering sort uses]]), because the MVP deletes the show with its episodes. With a grace period the summary above promises that "playlist membership" is restored, so one option is:
+What a soft delete keeps, what happens to playlists, hand-picked episodes, pins and settings during the grace period, and what stays after a hard delete are in [[ADR-0066 Unsubscribing is soft, and a resubscribe within 30 days restores everything]]. In short: a resubscribe in time restores everything, pins included, except queue entries, which are dropped at once. *Not built yet; this is for when soft-delete is built.*
 
-- During the 30 days the soft-deleted show counts as absent: its episodes are in no playlist (also not through the All shows source), and the hand-picked page and count skip its members.
-- Its hand-picked members, pins and source rows stay stored without effect, and come back if the user resubscribes.
-- At hard delete (30 days, or "Delete now") they are dropped, as today.
-- The unsubscribe confirmation then says that playlists stop using the show now, and that it comes back if the user resubscribes in time.
-
-Today's decisions do not stop this, but it is more than moving the drop to the hard delete. Pin cleanup removes a pin when no source provides its episode ([[ADR-0051 Pinned episodes are a per-playlist list that the Manual ordering sort uses]]), so opening a playlist during the grace period would remove pins that this promises to restore. Cleanup would have to leave alone the pins whose episodes are only temporarily unavailable because their show is soft-deleted.
+- Queue entries for the show's episodes are dropped when the show is unsubscribed, and are not restored by a resubscribe ([[subscription-unsubscribe]]). Someone who unsubscribes can queue an episode again.
 
 ## User stories
 

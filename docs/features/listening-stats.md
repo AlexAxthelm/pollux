@@ -22,9 +22,22 @@ I'd like for this to also help me identify listening time (and habits)
 per-device (I listen to these podcasts on my phone, and these other ones on my
 laptop)
 
+## Decisions
+
+- [[ADR-0061 Listening is recorded as an append-only log of playback segments]]
+- [[ADR-0062 Logged and synced data is keyed by identities that agree across devices]]
+
+The paragraph above that suggests finding the playhead from this log is not followed: [[ADR-0061 Listening is recorded as an append-only log of playback segments]] keeps the log for statistics, and playheads are shared as state ([[ADR-0063 Each device writes its own playheads and reads the others' as state]]).
+
+## Not built yet
+
+Nothing here is built. The proposal is a log of playback segments (one per continuous stretch
+of listening, with speed, listened time, device, route and why it ended). Other app events
+(subscriptions, downloads, playlists) are not part of it yet: [[US-0271 See other app events in my listening statistics]].
+
 ## Playback source
 
-Listening events retain the playing episode's route, including a leading Queue
+Playback segments (the listening events) retain the playing episode's route, including a leading Queue
 step when it started from the queue ([[ADR-0054 Queued playback adds a queue step at the head of its route]]).
 "By source" groups listening time by the origin playlist or subscription.
 "Queued versus direct" is derived from the queue prefix, without a separately
@@ -32,7 +45,7 @@ stored flag. These dimensions can be combined to compare how a source was heard.
 The recorded route stays historical even after the queue entry is consumed or
 the source playlist changes.
 
-*Not built yet:* listening events, route attribution and statistics aggregation.
+*Not built yet:* playback segments, route attribution and statistics aggregation.
 
 ## User stories
 

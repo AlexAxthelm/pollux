@@ -7,6 +7,8 @@ related: []
 ---
 # Playback errors pause playback and retry on play
 
+**Amended by [[ADR-0067 Moving on skips an episode whose audio is not available]] (draft, reopened):** audio that is not available is not a playback failure, and when playback moves on by itself it moves on past such an episode instead of pausing. The decision below stands for playback failures and for episodes the listener starts.
+
 ## Context
 
 Playback can fail for reasons outside the app's control (offline, another app

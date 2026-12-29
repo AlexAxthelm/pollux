@@ -20,7 +20,8 @@ useful playlists and content to resume.
 - **Last played playlist**: quick resume of whatever was playing most recently
 - **Continue on this device**: episodes in-progress
 - **Continue from other devices**: episodes in-progress on other devices
-  (depends on `sync.md`; see [[sync-playback]])
+  (depends on `sync.md`; see [[sync-playback]]; which offers are shown is decided in
+  [[ADR-0063 Each device writes its own playheads and reads the others' as state]])
 - **Playlists you play often**: frequently used playlists surfaced for quick
   access
 

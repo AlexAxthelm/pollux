@@ -35,8 +35,13 @@ The full reasoning and the exact rules are in the decisions below.
 ## Decisions
 
 - [[ADR-0003 Streaming starts at once and swaps to the download]]
+- [[ADR-0068 Audio files are compared by hash, and a stream swaps to its download only when durations agree]] (draft)
 - [[ADR-0004 Playback never downloads against the listener's wishes]]
 - [[ADR-0001 Engine events carry a session id]]
+
+## Decided, not built yet
+
+- The swap to the download happens only when the local file's duration agrees with the stream's, within a tolerance; otherwise the stream carries on and the download is used from the next play ([[ADR-0068 Audio files are compared by hash, and a stream swaps to its download only when durations agree]], draft). The reason is dynamic ad insertion: the stream and the download can be different files. As built, `on_download_completed` in `shared/src/player.rs` swaps without any check. The stream's duration is not known at once and can be an estimate, and AVPlayer exposes no response headers, so an `ETag` comparison is not possible.
 
 ## Known limitations and follow-ups
 

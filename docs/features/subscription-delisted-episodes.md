@@ -37,6 +37,35 @@ already run out, but never starts a clock.
 The full rules and the reasons are in
 [[ADR-0023 An episode is marked removed only after 48 hours of continuous absence]].
 
+## Changes decided, not built yet
+
+[[ADR-0064 An episode that has left its feed is marked removed separately from its download state]] (accepted) changes the marking above. Until it is built, the app behaves as described in the section above.
+
+- Removal is its own field (`removed_from_feed_at`) and leaves the download state, so any episode can be marked removed, including a downloaded, queued or downloading one.
+- A removed episode can be tried for download, and a failed attempt becomes `Failed` and stays removed. A download in flight when it is marked finishes.
+- A reappearing episode clears the mark and keeps its download state.
+- The recorded time is when the feed stopped listing the episode (the first feed version without it), never later than our first miss. The 48-hour rule and its clock are unchanged.
+- A downloaded, removed episode is an archive copy, protected from cleanup, including through the grace period of a soft unsubscribe ([[subscription-soft-delete]]).
+- Removal is per device and is not synced.
+
+## What the listener sees
+
+*Decided in [[ADR-0064 An episode that has left its feed is marked removed separately from its download state]] (accepted) and [[ADR-0067 Moving on skips an episode whose audio is not available]] (draft); not built yet.*
+
+In a list, two markers only, because the listener's question there is whether they can play it:
+
+| State | Row | Episode page |
+|---|---|---|
+| Removed from its feed, not downloaded | **Unavailable** | "Removed from the feed on 3 March"; "Download" stays, with a note that it may not work |
+| In its feed, audio gone for 48 hours | **Unavailable** | "Audio not available since 3 March" |
+| Removed and audio gone | **Unavailable** | both lines |
+| Removed, downloaded (an **archive copy**) | a quiet glyph, no text | "Archive copy: the feed no longer lists this episode and it may not be downloadable again" |
+
+- The delete and unsubscribe warnings say "archive copy" in words ([[US-0047 Always retain irrecoverable files]]).
+- The filter that finds removed episodes ([[US-0063 Access removed episodes]]) is "Removed from feed" and includes archive copies. The toggle stays "Show unavailable episodes".
+- The notice ([[US-0064 Removed episodes notice]]) is about removal, with its date.
+- Terms are in [[GLOSSARY]]. The glyph and the layout are UI detail to confirm when built.
+
 ## Related
 
 - Protection of removed episodes from automatic cleanup: [[storage-protection]]
@@ -53,6 +82,8 @@ episodes" toggle.
 ## Decisions
 
 - [[ADR-0023 An episode is marked removed only after 48 hours of continuous absence]]
+- [[ADR-0064 An episode that has left its feed is marked removed separately from its download state]] (accepted)
+- [[ADR-0067 Moving on skips an episode whose audio is not available]] (draft)
 
 ## User stories
 

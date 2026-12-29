@@ -82,6 +82,7 @@ These are the operational rules around the active playlist. The choice of the ne
 - [[ADR-0046 Queued episodes play before the active playlist resumes]]
 - [[ADR-0042 A playlist owns an ordered list of hand-picked episodes as a source]]
 - [[ADR-0051 Pinned episodes are a per-playlist list that the Manual ordering sort uses]]
+- [[ADR-0067 Moving on skips an episode whose audio is not available]] (draft)
 
 ## Open questions
 
