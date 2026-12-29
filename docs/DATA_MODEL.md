@@ -71,6 +71,7 @@ need care:
   recorded by the download path, so a refresh keeps it rather than overwriting it
   with the feed's advertised `<enclosure length>`. For every other episode the
   feed's value is the freshest available and is written.
+- `audio_sha256` and `audio_duration_secs` — *decided, not built yet* ([[ADR-0068 Audio files are compared by hash, and a stream swaps to its download only when durations agree]], draft). Nullable, additive. A SHA-256 of the downloaded file and its decoded duration, computed when the download finishes and cleared with `local_path`. The feed's advertised length is not the served size under dynamic ad insertion, so `file_size_bytes` stays the on-disk size after a download.
 - `download_status` — an episode flagged `RemovedFromFeed` that reappears in the
   feed returns to `NotDownloaded`. Episodes that drop out of the feed are flagged
   only after being absent for 48 hours, and only if they are `NotDownloaded` or
@@ -196,7 +197,7 @@ the keys it uses: [[ADR-0062 Logged and synced data is keyed by identities that 
 ### DevicePlayhead
 
 A device's position in one episode: the device id, the episode's keys, position,
-duration, titles as they were, the origin route it was played from and when it was written. Each device writes only its
+duration, the hash of the file it was made against when this device has one ([[ADR-0068 Audio files are compared by hash, and a stream swaps to its download only when durations agree]]), titles as they were, the origin route it was played from and when it was written. Each device writes only its
 own rows and reads the others'. Used for "Resume from [device]"
 ([[ADR-0063 Each device writes its own playheads and reads the others' as state]]). *Not built yet.*
 

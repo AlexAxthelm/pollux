@@ -8,6 +8,7 @@ feature:
 related:
   - "[[ADR-0061 Listening is recorded as an append-only log of playback segments]]"
   - "[[ADR-0062 Logged and synced data is keyed by identities that agree across devices]]"
+  - "[[ADR-0068 Audio files are compared by hash, and a stream swaps to its download only when durations agree]]"
   - "[[ADR-0065 Played and starred are shared state on the episode row, with pending marks for episodes not yet seen]]"
   - "[[ADR-0002 Played is decided when the listener leaves an episode]]"
   - "[[ADR-0052 Pausing near the end does not mark an episode played]]"
@@ -31,7 +32,7 @@ The playback-segment log ([[ADR-0061 Listening is recorded as an append-only log
 
 **Each device has its own playhead per episode.** The position on the episode row (and the saved play context) is this device's. Sync never overwrites it, and resuming here never depends on another device.
 
-**Each device publishes its playheads as state.** A table of playheads, one row per (device, episode), keyed by the device id and the episode's keys ([[ADR-0062 Logged and synced data is keyed by identities that agree across devices]]), holding the position, the episode's duration, titles as they were (so a row reads without the episode being known here), the **origin route** the episode was played from, and when it was written. The origin route is the route without any Queue step ([[ADR-0054 Queued playback adds a queue step at the head of its route]]), in the same log form as a playback segment ([[ADR-0061 Listening is recorded as an append-only log of playback segments]]): playlist and source-entry ids that are synced with the playlist, the show's key, and names as they were. A device writes only its own rows, so two devices never conflict and merging is a copy. Rows are written on the position cadence ([[ADR-0005 Position persistence cadence and resume rewind]]); how often they actually travel is for the sync design.
+**Each device publishes its playheads as state.** A table of playheads, one row per (device, episode), keyed by the device id and the episode's keys ([[ADR-0062 Logged and synced data is keyed by identities that agree across devices]]), holding the position, the duration and, when this device has the file, the hash of the audio file the position was made against ([[ADR-0068 Audio files are compared by hash, and a stream swaps to its download only when durations agree]]), titles as they were (so a row reads without the episode being known here), the **origin route** the episode was played from, and when it was written. The origin route is the route without any Queue step ([[ADR-0054 Queued playback adds a queue step at the head of its route]]), in the same log form as a playback segment ([[ADR-0061 Listening is recorded as an append-only log of playback segments]]): playlist and source-entry ids that are synced with the playlist, the show's key, and names as they were. A device writes only its own rows, so two devices never conflict and merging is a copy. Rows are written on the position cadence ([[ADR-0005 Position persistence cadence and resume rewind]]); how often they actually travel is for the sync design.
 
 **Freshness.** Each row has a revision number that its device raises on every write. A reader keeps the row with the higher revision, so a row delivered late never replaces a newer one.
 
@@ -48,6 +49,8 @@ The playback-segment log ([[ADR-0061 Listening is recorded as an append-only log
 3. If it was written earlier and is not ahead, it is not offered.
 
 An offer is not shown at all when its position is within a few seconds of this device's, or when the episode was marked played after the row was written ([[ADR-0065 Played and starred are shared state on the episode row, with pending marks for episodes not yet seen]]). A row is current for as long as its device has not written a newer one, which is automatic, since a device replaces its own row.
+
+**A position may not line up.** Dynamic ad insertion can serve different audio under one episode, so an offer is labelled "may not line up" when its file differs from this device's, by hash, or by duration when a hash is missing. It still resumes at the position. The rule is in [[ADR-0068 Audio files are compared by hash, and a stream swaps to its download only when durations agree]] (draft).
 
 **Home and "more".** The library home shows one offer: the most recently written candidate from any device. Every other offer, from any device, is under "more", newest first. An episode's page can show each device's playhead for it.
 

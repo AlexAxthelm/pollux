@@ -8,8 +8,11 @@ related:
   - "[[ADR-0004 Playback never downloads against the listener's wishes]]"
   - "[[US-0131 Play missing episode]]"
   - "[[US-0156 No gap when switching from streaming to local]]"
+  - "[[ADR-0068 Audio files are compared by hash, and a stream swaps to its download only when durations agree]]"
 ---
 # Streaming starts at once and swaps to the download
+
+**Amended by [[ADR-0068 Audio files are compared by hash, and a stream swaps to its download only when durations agree]] (draft):** the swap happens only when the local file's duration agrees with the stream's. Otherwise the stream carries on and the local file is used from the next play. The decision below stands for everything else.
 
 ## Context
 
