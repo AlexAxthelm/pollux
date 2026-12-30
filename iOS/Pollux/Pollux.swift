@@ -37,52 +37,54 @@ private struct RootView: View {
     }
 
     var body: some View {
-        ContentView(core: core, path: $path)
-            // Hidden entirely when nothing is active, and while the full player is up.
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                MiniPlayerHost(
-                    playerState: core.playerState,
-                    isPlayerOpen: showPlayer,
-                    onOpen: { showPlayer = true },
-                    onTogglePlay: { core.update(.togglePlay) },
-                )
+        // A stack, not a `safeAreaInset`: an inset on the outside of a `NavigationStack`
+        // does not reach the screens in it, so the mini-player covered them (BUG-0001).
+        VStack(spacing: 0) {
+            ContentView(core: core, path: $path)
+            // Takes no space when nothing is active.
+            MiniPlayerHost(
+                playerState: core.playerState,
+                isPlayerOpen: showPlayer,
+                onOpen: { showPlayer = true },
+                onTogglePlay: { core.update(.togglePlay) },
+            )
+        }
+        .fullScreenCover(isPresented: $showPlayer) {
+            FullPlayerHost(
+                playerState: core.playerState,
+                colors: colors,
+                theme: theme,
+                send: { core.update($0) },
+                onHide: { showPlayer = false },
+                onGoToSource: { goToSource(of: $0) },
+            )
+        }
+        .environment(\.themeColors, colors)
+        .tint(colors.accent)
+        .background(colors.background.ignoresSafeArea())
+        .preferredColorScheme(theme.preferredColorScheme)
+        // Subscribed to rather than observed: this view must not be re-evaluated every
+        // second just because the playing position changed.
+        .onReceive(
+            core.playerState.$player.map { $0?.episodeId }.removeDuplicates(),
+        ) { episodeId in
+            // The episode finished (or was cleared): nothing left to show.
+            if episodeId == nil {
+                showPlayer = false
             }
-            .fullScreenCover(isPresented: $showPlayer) {
-                FullPlayerHost(
-                    playerState: core.playerState,
-                    colors: colors,
-                    theme: theme,
-                    send: { core.update($0) },
-                    onHide: { showPlayer = false },
-                    onGoToSource: { goToSource(of: $0) },
-                )
+        }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            // The lifecycle logic lives in `Core` so it can be tested; this only maps
+            // the scene phase onto it. `initial: true` covers cold launch.
+            switch phase {
+            case .active:
+                core.appBecameActive()
+            case .background:
+                core.appEnteredBackground()
+            default:
+                break
             }
-            .environment(\.themeColors, colors)
-            .tint(colors.accent)
-            .background(colors.background.ignoresSafeArea())
-            .preferredColorScheme(theme.preferredColorScheme)
-            // Subscribed to rather than observed: this view must not be re-evaluated every
-            // second just because the playing position changed.
-            .onReceive(
-                core.playerState.$player.map { $0?.episodeId }.removeDuplicates(),
-            ) { episodeId in
-                // The episode finished (or was cleared): nothing left to show.
-                if episodeId == nil {
-                    showPlayer = false
-                }
-            }
-            .onChange(of: scenePhase, initial: true) { _, phase in
-                // The lifecycle logic lives in `Core` so it can be tested; this only maps
-                // the scene phase onto it. `initial: true` covers cold launch.
-                switch phase {
-                case .active:
-                    core.appBecameActive()
-                case .background:
-                    core.appEnteredBackground()
-                default:
-                    break
-                }
-            }
+        }
     }
 
     /// Dismisses the player and shows what playback was started from: the show's page, or the

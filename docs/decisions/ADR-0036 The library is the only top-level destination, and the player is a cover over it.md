@@ -26,3 +26,5 @@ without becoming a destination of its own.
 
 - Because the mini-player is an inset on the root, it can sit over content at the bottom of
   a screen. [[BUG-0001 Mini-player covers the Feed URL field]] is one case of this.
+- Update: the root now stacks the mini-player below the navigation stack, so the bar takes
+  its own space instead of being drawn over the screens.

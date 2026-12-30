@@ -16,6 +16,13 @@ episode is active (playing or paused) and the full player view is not open.
 - Shown whenever there is an active episode (playing or paused)
 - Hidden entirely when nothing is active — no placeholder state
 - Not shown when the full player is open
+- While shown, it has its own space: the screens above it end where it starts, so it never
+  covers them. When it closes, they take that space back.
+
+*As built:* the bar is stacked below the navigation stack, not drawn over it
+([[BUG-0001 Mini-player covers the Feed URL field]]). Checked in the
+iOS 27.3 simulator (iPhone 18 Pro Max): the Feed URL row and an episode list end above
+the bar. Not checked on a device.
 
 ## Layout
 

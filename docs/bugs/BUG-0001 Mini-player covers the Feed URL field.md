@@ -64,6 +64,13 @@ stack, since the URL row ends up at y=848 and not above the bar at y=844. Moving
 the inset inside the `NavigationStack`, or onto the `VStack`, may fix it, but
 that hasn't been tried.
 
+## Fix
+
+`RootView` in `Pollux.swift` now puts `ContentView` and the mini-player in a `VStack`, so
+the bar takes its own space. Reproduced without the change and checked with it in the iOS 27.3
+simulator (iPhone 18 Pro Max): the URL row sits above the bar and the field takes a tap.
+Not checked on a device.
+
 ## Environment
 
 - Found on `main` at `e8cd0b7` (merge of PR #23), built with `make ios-xcodebuild` (the Makefile has since been replaced by mise tasks, so it is
